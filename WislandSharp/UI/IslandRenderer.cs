@@ -79,6 +79,13 @@ public sealed partial class IslandRenderer
     private bool _draggingVolume;
     private bool _draggingBrightness;
     private bool _translateInputActive;
+    private string _translateFeedback = "";
+    private long _translateFeedbackUntil;
+    private bool _translateFeedbackError;
+    private IslandHit _translatePulseHit;
+    private long _translatePulseAt;
+    private long _translatePulseUntil;
+    private bool _translatePulseError;
     private float _volumeUi;
     private float _brightnessUi = -1f;
     private long _volumeUiAt;
@@ -196,6 +203,7 @@ public sealed partial class IslandRenderer
             {
                 return !_expand.Rest || !_compactW.Rest || !_compactH.Rest || !_pageHeight.Rest ||
                        _activityUntil > Environment.TickCount64 ||
+                       _translatePulseUntil > Environment.TickCount64 ||
                        _draggingVolume || _draggingBrightness;
             }
         }
@@ -395,6 +403,24 @@ public sealed partial class IslandRenderer
             _activityStart = Environment.TickCount64;
             _activityUntil = _activityStart + (long)(seconds * 1000);
         }
+        _actions.RequestRender?.Invoke();
+    }
+
+    private void ShowTranslateFeedback(string text, bool error, IslandHit hit,
+        double seconds = 3.0)
+    {
+        long now = Environment.TickCount64;
+        lock (_lock)
+        {
+            _translateFeedback = text;
+            _translateFeedbackUntil = now + (long)(seconds * 1000);
+            _translateFeedbackError = error;
+            _translatePulseHit = hit;
+            _translatePulseAt = now;
+            _translatePulseUntil = now + 430;
+            _translatePulseError = error;
+        }
+        _actions.RequestRender?.Invoke();
     }
 
     public void SetTheme(string mode)
@@ -669,31 +695,43 @@ public sealed partial class IslandRenderer
     {
         string text;
         lock (_lock) text = _translationState.Result;
-        if (string.IsNullOrWhiteSpace(text)) return;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            ShowTranslateFeedback("没有可复制的译文", true, IslandHit.TranslateCopy);
+            return;
+        }
         try
         {
             System.Windows.Forms.Clipboard.SetText(text);
-            ShowActivity("已复制译文", "", "\uE8C8", seconds: 2);
+            ShowTranslateFeedback("已复制译文", false, IslandHit.TranslateCopy, 2.6);
         }
-        catch { }
+        catch
+        {
+            ShowTranslateFeedback("复制失败", true, IslandHit.TranslateCopy);
+        }
     }
 
     private void SpeakTranslation()
     {
         string text;
         lock (_lock) text = _translationState.Result;
-        if (string.IsNullOrWhiteSpace(text)) return;
-        ShowActivity("正在合成语音…", "MiMo TTS", "\uE767", seconds: 10);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            ShowTranslateFeedback("还没有可朗读的译文", true, IslandHit.TranslateSpeak);
+            return;
+        }
+        ShowTranslateFeedback("正在合成语音…", false, IslandHit.TranslateSpeak, 15);
         _ = Task.Run(async () =>
         {
             try
             {
                 await _translate.SpeakAsync(text);
-                ShowActivity("朗读完成", "", "\uE767", seconds: 2);
+                ShowTranslateFeedback("朗读完成", false, IslandHit.TranslateSpeak, 3);
             }
             catch (Exception ex)
             {
-                ShowActivity("朗读失败", ex.Message, "\uE767", seconds: 4);
+                string detail = string.IsNullOrWhiteSpace(ex.Message) ? "朗读失败" : ex.Message;
+                ShowTranslateFeedback("朗读失败：" + detail, true, IslandHit.TranslateSpeak, 4);
             }
         });
     }

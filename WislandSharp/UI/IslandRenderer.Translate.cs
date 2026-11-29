@@ -33,9 +33,16 @@ public sealed partial class IslandRenderer
             !string.IsNullOrWhiteSpace(_translationState.Result)
                 ? (_translationState.Provider.Length > 0 ? _translationState.Provider : "翻译完成")
                 : "Index-Translate · 自动识别 → 中文";
+        long now = Environment.TickCount64;
+        if (now < _translateFeedbackUntil)
+            status = _translateFeedback;
         SKColor statusColor = !string.IsNullOrWhiteSpace(_translationState.Error)
             ? new SKColor(255, 100, 100, (byte)(255 * alpha))
             : _theme.Text3(alpha);
+        if (now < _translateFeedbackUntil)
+            statusColor = _translateFeedbackError
+                ? new SKColor(255, 100, 100, (byte)(255 * alpha))
+                : new SKColor(92, 220, 155, (byte)(255 * alpha));
         TextUtil.Draw(canvas, TextUtil.Ellipsize(status, 330f, 10.5f, Fonts.Ui),
             contentR, y + 16, 10.5f, statusColor, Fonts.Ui, SKTextAlign.Right);
 
@@ -112,6 +119,17 @@ public sealed partial class IslandRenderer
             "复制译文", alpha, IslandHit.TranslateCopy, hasResult);
         DrawPill(canvas, new SKRect(contentL + 114, y + 314, contentL + 218, y + 342),
             "朗读译文", alpha, IslandHit.TranslateSpeak, hasResult);
+        if (now < _translateFeedbackUntil)
+        {
+            float fade = Math.Clamp((_translateFeedbackUntil - now) / 320f, 0f, 1f);
+            string feedback = (_translateFeedbackError ? "! " : "") + _translateFeedback;
+            feedback = TextUtil.Ellipsize(feedback, contentR - contentL - 230f, 10.5f, Fonts.UiSemi);
+            SKColor color = _translateFeedbackError
+                ? new SKColor(255, 105, 105)
+                : new SKColor(92, 220, 155);
+            TextUtil.Draw(canvas, feedback, contentR, y + 332, 10.5f,
+                color.WithAlpha((byte)(255 * alpha * fade)), Fonts.UiSemi, SKTextAlign.Right);
+        }
     }
 
     private SKColor InputSurfaceColor() => _theme.ResolvedName switch
@@ -213,6 +231,26 @@ public sealed partial class IslandRenderer
             primary && enabled ? _theme.PillText(alpha) :
             enabled ? _theme.Text(alpha) : _theme.Text3(alpha), Fonts.Ui, SKTextAlign.Center);
         if (enabled) _pageHits.Add((hit, rect, 0));
+
+        long now = Environment.TickCount64;
+        if (_translatePulseUntil > now && _translatePulseHit == hit)
+        {
+            float duration = Math.Max(1f, _translatePulseUntil - _translatePulseAt);
+            float progress = Math.Clamp((now - _translatePulseAt) / duration, 0f, 1f);
+            float inflate = 2f + progress * 4f;
+            var ring = new SKRect(rect.Left - inflate, rect.Top - inflate,
+                rect.Right + inflate, rect.Bottom + inflate);
+            using var pulse = new SKPaint
+            {
+                Color = _translatePulseError
+                    ? new SKColor(255, 100, 100, (byte)(150 * alpha * (1f - progress)))
+                    : _theme.Accent(alpha * (1f - progress)),
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = 1.8f,
+                IsAntialias = true
+            };
+            canvas.DrawRoundRect(ring, ring.Height / 2f, ring.Height / 2f, pulse);
+        }
     }
 
     private static void DrawWrappedText(SKCanvas canvas, string text, SKRect rect,
