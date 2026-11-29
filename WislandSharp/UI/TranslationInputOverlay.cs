@@ -41,6 +41,7 @@ internal sealed class TranslationInputOverlay : Form
             WordWrap = true,
             ScrollBars = ScrollBars.None,
             BorderStyle = BorderStyle.None,
+            TabStop = false,
             BackColor = _back,
             ForeColor = _fore,
             Font = new Font("Microsoft YaHei UI", 11f),
@@ -69,6 +70,12 @@ internal sealed class TranslationInputOverlay : Form
     }
 
     protected override bool ShowWithoutActivation => true;
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        ActiveControl = null;
+    }
 
     public void SetTheme(Color back, Color fore, string placeholder)
     {
