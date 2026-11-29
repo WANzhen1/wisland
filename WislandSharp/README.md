@@ -39,7 +39,7 @@ Win32 透明分层窗口 + Skia 逐帧绘制。
 - 悬停展开、离开收起、双击“长关”、`Ctrl+Alt+I` 展开/收起。
 - 展开面板：主页、消息、股票、天气、控制、剪贴板、翻译、字幕八个页签 + 右上角菜单。
 - 主页：媒体封面/标题/进度/上一首/播放暂停/下一首、发光小形象、保持展开/可穿透/静音/实时字幕入口、应用启动器。
-- 媒体：Windows SMTC（系统媒体传输控制），支持浏览器、QQ 音乐、Spotify、B 站等接入 SMTC 的播放器。
+- 媒体：Windows SMTC（系统媒体传输控制），支持浏览器、QQ 音乐、Spotify、B 站等接入 SMTC 的播放器；检测改为事件驱动，优先当前正在播放的会话，并处理浏览器标题和 B 站关闭视频后的残留会话。
 - 歌词：网易云公开接口按歌名/歌手/时长匹配 LRC，收起态显示当前歌词。
 - 消息：只读 Windows 通知数据库，按 QQ / 微信 / 邮件分组；数据库不可用时监听任务栏窗口闪烁兜底。收起态未读小圆点、消息页计数与最近消息列表，点击唤起对应应用。
 
@@ -197,7 +197,8 @@ WislandSharp/
 │  ├─ Theme.cs                   五套主题
 │  └─ Backdrop.cs                低分辨率桌面抓取 + 模糊缓存
 ├─ Services/
-│  ├─ MediaService.cs            Windows SMTC
+│  ├─ MediaService.cs            Windows SMTC 事件 / 会话选择 / B 站残留判定
+│  ├─ MediaSessionValidity.cs    B 站残留会话与窗口标题校验
 │  ├─ LyricsService.cs           网易云 LRC
 │  ├─ WeatherService.cs          Open-Meteo
 │  ├─ StockService.cs            腾讯财经
