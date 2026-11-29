@@ -245,6 +245,7 @@ public sealed class IslandWindow : NativeWindow, IDisposable
         if (!state.Visible || !_shown)
         {
             _renderer.SetTranslationInputActive(false);
+            _renderer.SetTranslationInputHover(false);
             _translateInput.HideOverlay();
             SetInputMode(false);
             return;
@@ -263,6 +264,7 @@ public sealed class IslandWindow : NativeWindow, IDisposable
                 state.Foreground.Green, state.Foreground.Blue),
             state.Hint);
         _translateInput.ShowOverlay();
+        _renderer.SetTranslationInputHover(_translateInput.IsPointerOver);
         SetInputMode(true);
     }
 

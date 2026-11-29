@@ -79,6 +79,7 @@ public sealed partial class IslandRenderer
     private bool _draggingVolume;
     private bool _draggingBrightness;
     private bool _translateInputActive;
+    private bool _translateInputHovered;
     private string _translateFeedback = "";
     private long _translateFeedbackUntil;
     private bool _translateFeedbackError;
@@ -242,6 +243,21 @@ public sealed partial class IslandRenderer
         {
             _translateInputActive = active;
             if (active) _leaveSince = 0;
+        }
+        _actions.RequestRender?.Invoke();
+    }
+
+    public void SetTranslationInputHover(bool hover)
+    {
+        long now = Environment.TickCount64;
+        lock (_lock)
+        {
+            if (_translateInputHovered == hover) return;
+            _translateInputHovered = hover;
+            if (hover)
+                _leaveSince = 0;
+            else if (!_hover)
+                _leaveSince = now;
         }
         _actions.RequestRender?.Invoke();
     }
@@ -1138,7 +1154,8 @@ public sealed partial class IslandRenderer
             {
                 if (!_expanded && _hover && now - _hoverSince >= _config.Island.HoverExpandMs)
                     _expanded = true;
-                if (_expanded && !_pinned && !_hover && !_translateInputActive && _leaveSince > 0 &&
+                if (_expanded && !_pinned && !_hover && !_translateInputHovered &&
+                    !_translateInputActive && _leaveSince > 0 &&
                     now - _leaveSince >= _config.Island.CollapseDelayMs)
                     _expanded = false;
             }

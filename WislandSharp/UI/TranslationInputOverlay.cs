@@ -20,6 +20,8 @@ internal sealed class TranslationInputOverlay : Form
 
     public event Action<bool>? FocusChanged;
 
+    public bool IsPointerOver => Visible && Bounds.Contains(Cursor.Position);
+
     public TranslationInputOverlay(Action<string> onSubmit)
     {
         _onSubmit = onSubmit;
