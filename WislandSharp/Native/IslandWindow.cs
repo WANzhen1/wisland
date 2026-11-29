@@ -202,12 +202,16 @@ public sealed class IslandWindow : NativeWindow, IDisposable
         _translateInput.SetText(text ?? "");
         SyncTranslationInput();
         if (_renderer.GetTranslationInputState().Visible)
+        {
+            _renderer.HoldTranslationInputOpen();
             _translateInput.FocusEditor();
+        }
     }
 
     public void ClearTranslationInput()
     {
         _translateInput.SetText("");
+        _renderer.HoldTranslationInputOpen();
         _translateInput.FocusEditor();
     }
 
@@ -224,6 +228,7 @@ public sealed class IslandWindow : NativeWindow, IDisposable
     public void FocusTranslationInput()
     {
         SyncTranslationInput();
+        _renderer.HoldTranslationInputOpen();
         _translateInput.FocusEditor();
     }
 
