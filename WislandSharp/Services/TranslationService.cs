@@ -33,7 +33,7 @@ public sealed class TranslationService : IDisposable
     private readonly object _lock = new();
     private readonly WislandConfig _config;
     private readonly MimoApiClient _mimo;
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(70) };
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(110) };
     private readonly SemaphoreSlim _gate = new(1, 1);
     private TranslationSnapshot _snapshot = new();
     private long _version;
@@ -54,8 +54,7 @@ public sealed class TranslationService : IDisposable
 
     public bool CanTranslate =>
         _config.Translate.Enabled &&
-        (!string.IsNullOrWhiteSpace(_config.Translate.ApiKey) ||
-         (_config.Translate.FallbackToMimo && _mimo.HasKey));
+        (_config.IndexTranslate.Enabled || HasLegacyProvider);
 
     public async Task<string?> TranslateTextAsync(string text, CancellationToken ct = default)
     {
@@ -118,6 +117,15 @@ public sealed class TranslationService : IDisposable
         }, ct);
     }
 
+    public void Clear()
+    {
+        Publish(new TranslationSnapshot
+        {
+            Version = Interlocked.Increment(ref _version),
+            Status = "输入要翻译的内容"
+        });
+    }
+
     private async Task<string> TranslateCoreAsync(string text, IReadOnlyList<string>? context,
         bool subtitle, CancellationToken ct)
     {
@@ -126,11 +134,26 @@ public sealed class TranslationService : IDisposable
         {
             if (!_config.Translate.Enabled)
                 throw new TranslationException("翻译功能已在设置中关闭");
+            if (_config.IndexTranslate.Enabled)
+            {
+                try
+                {
+                    return await TranslateIndexAsync(text, context, subtitle, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception) when (HasLegacyProvider)
+                {
+                    // Index-Translate 临时不可用时，才回落到用户配置的旧翻译源。
+                }
+            }
             if (!string.IsNullOrWhiteSpace(_config.Translate.ApiKey))
                 return await TranslateDeepSeekAsync(text, context, subtitle, ct).ConfigureAwait(false);
             if (_config.Translate.FallbackToMimo && _mimo.HasKey)
                 return await TranslateMimoAsync(text, context, subtitle, ct).ConfigureAwait(false);
-            throw new TranslationException("未配置翻译 API Key（可在设置中填写，或配置 MiMo Key 使用回退翻译）");
+            throw new TranslationException("Index-Translate 已关闭，且未配置备用翻译 Key");
         }
         finally
         {
@@ -159,6 +182,43 @@ public sealed class TranslationService : IDisposable
             throw BuildHttpError(response.StatusCode, body, "翻译");
         using var doc = JsonDocument.Parse(body);
         return ReadContent(doc.RootElement, "翻译");
+    }
+
+    private async Task<string> TranslateIndexAsync(string text, IReadOnlyList<string>? context,
+        bool subtitle, CancellationToken ct)
+    {
+        string baseUrl = string.IsNullOrWhiteSpace(_config.IndexTranslate.BaseUrl)
+            ? "https://index-translate.bilibili.com/v1"
+            : _config.IndexTranslate.BaseUrl.TrimEnd('/');
+        string model = string.IsNullOrWhiteSpace(_config.IndexTranslate.Model)
+            ? "Index-Translate-35B-A3B"
+            : _config.IndexTranslate.Model.Trim();
+        string target = LanguageName(_config.IndexTranslate.TargetLanguage);
+        string prompt = BuildIndexPrompt(text, context, subtitle, target);
+        int configured = Math.Clamp(_config.IndexTranslate.MaxTokens, 256, 8192);
+        int maxTokens = Math.Max(configured, Math.Min(4096, text.Length * 2 + 256));
+
+        var payload = new
+        {
+            model,
+            messages = new[] { new { role = "user", content = prompt } },
+            temperature = 0.0,
+            max_tokens = maxTokens,
+            stream = false,
+            chat_template_kwargs = new { enable_thinking = false }
+        };
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/chat/completions");
+        request.Headers.TryAddWithoutValidation("User-Agent", "Index-Translate-Client/1.0");
+        request.Content = new StringContent(JsonSerializer.Serialize(payload),
+            Encoding.UTF8, "application/json");
+
+        using HttpResponseMessage response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+        string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            throw BuildHttpError(response.StatusCode, body, "Index-Translate");
+        using var doc = JsonDocument.Parse(body);
+        return StripThinking(ReadContent(doc.RootElement, "Index-Translate"));
     }
 
     private async Task<string> TranslateMimoAsync(string text, IReadOnlyList<string>? context,
@@ -194,6 +254,40 @@ public sealed class TranslationService : IDisposable
         if (context == null || context.Count == 0) return text;
         string ctx = string.Join("\n", context.TakeLast(3).Where(x => !string.IsNullOrWhiteSpace(x)));
         return string.IsNullOrWhiteSpace(ctx) ? text : "【上文】\n" + ctx + "\n\n【台词】\n" + text;
+    }
+
+    private static string BuildIndexPrompt(string text, IReadOnlyList<string>? context,
+        bool subtitle, string target)
+    {
+        string prompt = $"请将以下文本翻译为{target}，直接输出翻译结果，不要进行任何解释。\n\n";
+        if (context != null && context.Count > 0)
+        {
+            string ctx = string.Join("\n", context.TakeLast(3)
+                .Where(x => !string.IsNullOrWhiteSpace(x)));
+            if (!string.IsNullOrWhiteSpace(ctx))
+                prompt += "【上文】\n" + ctx + "\n\n【台词】\n";
+        }
+        return prompt + text;
+    }
+
+    private static string LanguageName(string? code) => (code ?? "zh").Trim().ToLowerInvariant() switch
+    {
+        "zh" or "zh-cn" or "zh_hans" => "简体中文",
+        "en" => "英语",
+        "ja" => "日语",
+        "ko" => "韩语",
+        "fr" => "法语",
+        "de" => "德语",
+        "es" => "西班牙语",
+        "ru" => "俄语",
+        _ => code ?? "简体中文"
+    };
+
+    private static string StripThinking(string content)
+    {
+        int end = content.IndexOf("</think>", StringComparison.Ordinal);
+        if (end >= 0) content = content[(end + "</think>".Length)..];
+        return content.Replace("<think>", "", StringComparison.Ordinal).Trim();
     }
 
     private static string ReadContent(JsonElement root, string source)
@@ -254,7 +348,12 @@ public sealed class TranslationService : IDisposable
         });
     }
 
+    private bool HasLegacyProvider =>
+        !string.IsNullOrWhiteSpace(_config.Translate.ApiKey) ||
+        (_config.Translate.FallbackToMimo && _mimo.HasKey);
+
     private string ProviderName =>
+        _config.IndexTranslate.Enabled ? "Index-Translate" :
         !string.IsNullOrWhiteSpace(_config.Translate.ApiKey) ? "DeepSeek" : "MiMo";
 
     private void Publish(TranslationSnapshot snapshot)

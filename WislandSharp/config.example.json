@@ -64,6 +64,13 @@
     "model": "deepseek-chat",
     "fallback_to_mimo": true
   },
+  "index_translate": {
+    "enabled": true,
+    "base_url": "https://index-translate.bilibili.com/v1",
+    "model": "Index-Translate-35B-A3B",
+    "target_language": "zh",
+    "max_tokens": 1024
+  },
   "mimo": {
     "api_key": "",
     "base_url": "https://api.xiaomimimo.com/v1",

@@ -15,6 +15,15 @@ internal static class Win32
     public const int WM_MOUSELEAVE = 0x02A3;
     public const int WM_HOTKEY = 0x0312;
     public const int WM_DPICHANGED = 0x02E0;
+    public const int WM_CTLCOLOREDIT = 0x0133;
+    public const int WM_KEYDOWN = 0x0100;
+    public const int WM_SETFONT = 0x0030;
+    public const int VK_RETURN = 0x0D;
+    public const int EM_SETLIMITTEXT = 0x00C5;
+    public const int EM_SETCUEBANNER = 0x1501;
+    public const int EM_SETMARGINS = 0x00D3;
+    public const int EC_LEFTMARGIN = 0x0001;
+    public const int EC_RIGHTMARGIN = 0x0002;
     public const int HSHELL_FLASH = 0x8006;
 
     public const int HTTRANSPARENT = -1;
@@ -27,10 +36,26 @@ internal static class Win32
     public const int WS_EX_TRANSPARENT = 0x00000020;
 
     public const int WS_POPUP = unchecked((int)0x80000000);
+    public const int WS_CHILD = 0x40000000;
+    public const int WS_VISIBLE = 0x10000000;
+    public const int WS_TABSTOP = 0x00010000;
+
+    public const int ES_LEFT = 0x0000;
+    public const int ES_MULTILINE = 0x0004;
+    public const int ES_AUTOVSCROLL = 0x0040;
+    public const int ES_NOHIDESEL = 0x0100;
+    public const int ES_WANTRETURN = 0x1000;
 
     public const int SW_SHOWNOACTIVATE = 4;
+    public const int SW_SHOW = 5;
     public const int SW_RESTORE = 9;
     public const int SW_HIDE = 0;
+    public const int SWP_NOZORDER = 0x0004;
+    public const int SWP_NOACTIVATE = 0x0010;
+    public const int SWP_SHOWWINDOW = 0x0040;
+    public const int SWP_NOSIZE = 0x0001;
+    public const int SWP_NOMOVE = 0x0002;
+    public static readonly IntPtr HWND_TOPMOST = new(-1);
 
     public const uint ULW_ALPHA = 0x00000002;
     public const byte AC_SRC_OVER = 0x00;
@@ -170,6 +195,40 @@ internal static class Win32
     [DllImport("user32.dll")]
     public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y,
         int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetFocus(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool SetWindowText(IntPtr hWnd, string lpString);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, string lParam);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateSolidBrush(int color);
+
+    [DllImport("gdi32.dll")]
+    public static extern uint SetTextColor(IntPtr hdc, int color);
+
+    [DllImport("gdi32.dll")]
+    public static extern uint SetBkColor(IntPtr hdc, int color);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom,
+        int width, int height);
+
+    [DllImport("user32.dll")]
+    public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool redraw);
+
+    [DllImport("user32.dll")]
+    public static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, bool erase);
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);

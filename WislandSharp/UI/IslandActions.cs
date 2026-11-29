@@ -10,5 +10,9 @@ public sealed class IslandActions
     public Action? Exit { get; init; }
     public Action<int>? SetTheme { get; init; }
     public Action? RequestRender { get; init; }
-    public Action? OpenTranslation { get; init; }
+    public Action<string>? FillTranslationInput { get; init; }
+    public Action? FocusTranslationInput { get; init; }
+    public Action? SubmitTranslationInput { get; init; }
+    public Action? PasteTranslationClipboard { get; init; }
+    public Action? ClearTranslationInput { get; init; }
 }

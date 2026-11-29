@@ -101,6 +101,15 @@ public sealed class TranslateOptions
     [JsonPropertyName("fallback_to_mimo")] public bool FallbackToMimo { get; set; } = true;
 }
 
+public sealed class IndexTranslateOptions
+{
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
+    [JsonPropertyName("base_url")] public string BaseUrl { get; set; } = "https://index-translate.bilibili.com/v1";
+    [JsonPropertyName("model")] public string Model { get; set; } = "Index-Translate-35B-A3B";
+    [JsonPropertyName("target_language")] public string TargetLanguage { get; set; } = "zh";
+    [JsonPropertyName("max_tokens")] public int MaxTokens { get; set; } = 1024;
+}
+
 public sealed class MimoOptions
 {
     [JsonPropertyName("api_key")] public string ApiKey { get; set; } = "";
@@ -135,6 +144,7 @@ public sealed class WislandConfig
     [JsonPropertyName("clipboard")] public ClipboardOptions Clipboard { get; set; } = new();
     [JsonPropertyName("notify")] public NotifyOptions Notify { get; set; } = new();
     [JsonPropertyName("translate")] public TranslateOptions Translate { get; set; } = new();
+    [JsonPropertyName("index_translate")] public IndexTranslateOptions IndexTranslate { get; set; } = new();
     [JsonPropertyName("mimo")] public MimoOptions Mimo { get; set; } = new();
     [JsonPropertyName("live")] public LiveOptions Live { get; set; } = new();
     [JsonPropertyName("launcher")] public List<LauncherItem> Launcher { get; set; } = new()
@@ -200,6 +210,7 @@ public sealed class WislandConfig
         Clipboard = next.Clipboard;
         Notify = next.Notify;
         Translate = next.Translate;
+        IndexTranslate = next.IndexTranslate;
         Mimo = next.Mimo;
         Live = next.Live;
         Launcher = next.Launcher;

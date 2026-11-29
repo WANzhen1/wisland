@@ -45,7 +45,6 @@ internal sealed class WislandContext : ApplicationContext
     private readonly NotifyIcon _tray;
     private readonly Icon _trayIcon;
     private readonly ContextMenuStrip _menu;
-    private TranslationForm? _translationForm;
     private bool _disposed;
 
     public WislandContext()
@@ -71,7 +70,11 @@ internal sealed class WislandContext : ApplicationContext
             ReloadConfig = Reload,
             Exit = ExitApplication,
             RequestRender = () => window?.RequestFrame(),
-            OpenTranslation = ShowTranslationForm
+            FillTranslationInput = text => window?.FillTranslationInput(text),
+            FocusTranslationInput = () => window?.FocusTranslationInput(),
+            SubmitTranslationInput = () => window?.SubmitTranslationInput(),
+            PasteTranslationClipboard = () => window?.PasteTranslationClipboard(),
+            ClearTranslationInput = () => window?.ClearTranslationInput()
         };
         _renderer = new IslandRenderer(_config, actions, _media, _weather, _stocks, _system,
             _clipboard, _lyrics, _notifications, _translation, _live);
@@ -126,8 +129,12 @@ internal sealed class WislandContext : ApplicationContext
         menu.Items.Add(theme);
         menu.Items.Add(new ToolStripSeparator());
 
-        var translate = new ToolStripMenuItem("翻译…");
-        translate.Click += (_, _) => ShowTranslationForm();
+        var translate = new ToolStripMenuItem("翻译");
+        translate.Click += (_, _) =>
+        {
+            _renderer.ShowPage(6);
+            _window.FocusTranslationInput();
+        };
         menu.Items.Add(translate);
 
         var live = new ToolStripMenuItem("实时字幕 开始 / 停止");
@@ -188,20 +195,6 @@ internal sealed class WislandContext : ApplicationContext
         _menu.Focus();
     }
 
-    private void ShowTranslationForm()
-    {
-        if (_translationForm != null && !_translationForm.IsDisposed)
-        {
-            if (_translationForm.WindowState == FormWindowState.Minimized)
-                _translationForm.WindowState = FormWindowState.Normal;
-            _translationForm.Activate();
-            return;
-        }
-        _translationForm = new TranslationForm(_config, _translation);
-        _translationForm.FormClosed += (_, _) => _translationForm = null;
-        _translationForm.Show();
-    }
-
     private void OpenConfig()
     {
         try
@@ -241,7 +234,6 @@ internal sealed class WislandContext : ApplicationContext
         try { _tray.Visible = false; _tray.Dispose(); } catch { }
         try { _trayIcon.Dispose(); } catch { }
         try { _live.Dispose(); } catch { }
-        try { _translationForm?.Close(); } catch { }
         try { _translation.Dispose(); } catch { }
         try { _mimo.Dispose(); } catch { }
         try { _clipboard.Dispose(); } catch { }

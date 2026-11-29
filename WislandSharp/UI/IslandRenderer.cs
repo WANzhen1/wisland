@@ -78,6 +78,7 @@ public sealed partial class IslandRenderer
     private int _hoverClipboardRow = -1;
     private bool _draggingVolume;
     private bool _draggingBrightness;
+    private bool _translateInputActive;
     private float _volumeUi;
     private float _brightnessUi = -1f;
     private long _volumeUiAt;
@@ -93,6 +94,7 @@ public sealed partial class IslandRenderer
     private readonly List<(IslandHit Hit, SKRect Rect, int Index)> _pageHits = new();
     private SKRect _compactPlayRect;
     private SKRect _mediaProgressRect;
+    private SKRect _translateInputRect;
     private SKRect _volumeRect;
     private SKRect _brightnessRect;
 
@@ -174,6 +176,18 @@ public sealed partial class IslandRenderer
     public bool Passthrough { get { lock (_lock) return _passthrough; } }
     public int NavIndex { get { lock (_lock) return _navIndex; } }
     public string ThemeMode => _theme.Mode;
+
+    public (bool Visible, SKRect Rect, SKColor Background, SKColor Foreground, string Hint)
+        GetTranslationInputState()
+    {
+        lock (_lock)
+        {
+            bool visible = _expanded && _navIndex == 6 &&
+                           _translateInputRect.Width > 1f && _expand.Value > 0.82f;
+            return (visible, _translateInputRect, InputSurfaceColor(), _theme.Text(1f),
+                "输入要翻译的内容，Ctrl+Enter 翻译");
+        }
+    }
     public bool NeedsFastFrames
     {
         get
@@ -212,6 +226,16 @@ public sealed partial class IslandRenderer
     public void SetDpiScale(float scale)
     {
         lock (_lock) _dpiScale = Math.Clamp(scale, 0.75f, 3f);
+    }
+
+    public void SetTranslationInputActive(bool active)
+    {
+        lock (_lock)
+        {
+            _translateInputActive = active;
+            if (active) _leaveSince = 0;
+        }
+        _actions.RequestRender?.Invoke();
     }
 
     public void SetMedia(MediaSnapshot state)
@@ -599,8 +623,45 @@ public sealed partial class IslandRenderer
             _expanded = true;
             _leaveSince = 0;
         }
-        _ = _translate.TranslateTextAsync(text);
+        _actions.FillTranslationInput?.Invoke(text);
+        SubmitTranslation(text);
         ShowActivity("翻译中…", text[..Math.Min(30, text.Length)], "\uE8C1", seconds: 20);
+        _actions.RequestRender?.Invoke();
+    }
+
+    public void SubmitTranslation(string text)
+    {
+        text = (text ?? "").Trim();
+        if (text.Length == 0) return;
+        lock (_lock)
+        {
+            _navIndex = 6;
+            _expanded = true;
+            _leaveSince = 0;
+        }
+        _ = _translate.TranslateTextAsync(text);
+        _actions.RequestRender?.Invoke();
+    }
+
+    public void PasteTranslationClipboard()
+    {
+        string text = "";
+        try { text = System.Windows.Forms.Clipboard.GetText()?.Trim() ?? ""; }
+        catch { }
+        if (text.Length == 0)
+        {
+            ShowActivity("剪贴板里没有文字", "", "\uE8C1", seconds: 2.5);
+            return;
+        }
+        _actions.FillTranslationInput?.Invoke(text);
+        _actions.FocusTranslationInput?.Invoke();
+    }
+
+    public void ClearTranslation()
+    {
+        _translate.Clear();
+        _actions.ClearTranslationInput?.Invoke();
+        _actions.FocusTranslationInput?.Invoke();
         _actions.RequestRender?.Invoke();
     }
 
@@ -926,8 +987,17 @@ public sealed partial class IslandRenderer
                 case IslandHit.TranslateClipboard:
                     TranslateClipboard();
                     return;
-                case IslandHit.TranslateOpen:
-                    _actions.OpenTranslation?.Invoke();
+                case IslandHit.TranslateInput:
+                    _actions.FocusTranslationInput?.Invoke();
+                    return;
+                case IslandHit.TranslateSubmit:
+                    _actions.SubmitTranslationInput?.Invoke();
+                    return;
+                case IslandHit.TranslatePaste:
+                    PasteTranslationClipboard();
+                    return;
+                case IslandHit.TranslateClear:
+                    ClearTranslation();
                     return;
                 case IslandHit.TranslateCopy:
                     CopyTranslation();
@@ -1030,7 +1100,7 @@ public sealed partial class IslandRenderer
             {
                 if (!_expanded && _hover && now - _hoverSince >= _config.Island.HoverExpandMs)
                     _expanded = true;
-                if (_expanded && !_pinned && !_hover && _leaveSince > 0 &&
+                if (_expanded && !_pinned && !_hover && !_translateInputActive && _leaveSince > 0 &&
                     now - _leaveSince >= _config.Island.CollapseDelayMs)
                     _expanded = false;
             }
@@ -1125,7 +1195,7 @@ public sealed partial class IslandRenderer
         3 => 338,
         4 => 300,
         5 => 300,
-        6 => 330,
+        6 => 356,
         7 => 330,
         _ => 260
     };

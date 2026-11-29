@@ -32,39 +32,52 @@ public sealed partial class IslandRenderer
             !string.IsNullOrWhiteSpace(_translationState.Error) ? _translationState.Error :
             !string.IsNullOrWhiteSpace(_translationState.Result)
                 ? (_translationState.Provider.Length > 0 ? _translationState.Provider : "翻译完成")
-                : "自动识别语言 → 简体中文";
+                : "Index-Translate · 自动识别 → 中文";
         SKColor statusColor = !string.IsNullOrWhiteSpace(_translationState.Error)
             ? new SKColor(255, 100, 100, (byte)(255 * alpha))
             : _theme.Text3(alpha);
         TextUtil.Draw(canvas, TextUtil.Ellipsize(status, 330f, 10.5f, Fonts.Ui),
             contentR, y + 16, 10.5f, statusColor, Fonts.Ui, SKTextAlign.Right);
 
-        var clipBtn = new SKRect(contentL, y + 28, contentL + 128, y + 58);
-        var openBtn = new SKRect(contentL + 138, y + 28, contentL + 278, y + 58);
-        DrawPill(canvas, clipBtn, "翻译剪贴板", alpha, IslandHit.TranslateClipboard);
-        DrawPill(canvas, openBtn, "打开翻译窗口", alpha, IslandHit.TranslateOpen);
-
-        string source = _translationState.Source;
-        string result = _translationState.Result;
-        var srcCard = new SKRect(contentL, y + 66, contentR, y + 158);
-        DrawCard(canvas, srcCard, 16f, alpha * 0.78f);
-        TextUtil.Draw(canvas, "原文", srcCard.Left + 16, srcCard.Top + 21, 10.5f,
+        var inputCard = new SKRect(contentL, y + 28, contentR, y + 140);
+        using (var inputBg = new SKPaint
+               {
+                   Color = InputSurfaceColor().WithAlpha((byte)(255 * alpha)),
+                   IsAntialias = true
+               })
+            canvas.DrawRoundRect(inputCard, 16f, 16f, inputBg);
+        using (var inputRim = new SKPaint
+               {
+                   Color = _theme.Outline(alpha * 0.75f),
+                   Style = SKPaintStyle.Stroke,
+                   StrokeWidth = 1f,
+                   IsAntialias = true
+               })
+            canvas.DrawRoundRect(inputCard, 16f, 16f, inputRim);
+        TextUtil.Draw(canvas, "输入原文", inputCard.Left + 16, inputCard.Top + 20, 10.5f,
             _theme.Text3(alpha), Fonts.UiSemi);
-        if (string.IsNullOrWhiteSpace(source))
-        {
-            TextUtil.Draw(canvas, "用 Ctrl+Alt+J 或点击「翻译剪贴板」开始",
-                srcCard.Left + 16, srcCard.Top + 55, 12f,
-                _theme.Text2(alpha), Fonts.Ui);
-        }
-        else
-        {
-            DrawWrappedText(canvas, source,
-                new SKRect(srcCard.Left + 16, srcCard.Top + 31,
-                    srcCard.Right - 16, srcCard.Bottom - 8),
-                12f, _theme.Text(alpha), Fonts.Ui, 3, 19f);
-        }
+        TextUtil.Draw(canvas, "Ctrl+Enter 翻译", inputCard.Right - 16, inputCard.Top + 20,
+            10.5f, _theme.Text3(alpha), Fonts.Ui, SKTextAlign.Right);
+        _translateInputRect = new SKRect(inputCard.Left + 14, inputCard.Top + 32,
+            inputCard.Right - 14, inputCard.Bottom - 12);
+        _pageHits.Add((IslandHit.TranslateInput, inputCard, 0));
 
-        var outCard = new SKRect(contentL, y + 166, contentR, y + 294);
+        const float buttonTop = 150f;
+        float bx = contentL;
+        DrawPill(canvas, new SKRect(bx, y + buttonTop, bx + 86, y + buttonTop + 28),
+            "翻译", alpha, IslandHit.TranslateSubmit, !_translationState.Busy, primary: true);
+        bx += 96;
+        DrawPill(canvas, new SKRect(bx, y + buttonTop, bx + 76, y + buttonTop + 28),
+            "粘贴", alpha, IslandHit.TranslatePaste);
+        bx += 86;
+        DrawPill(canvas, new SKRect(bx, y + buttonTop, bx + 76, y + buttonTop + 28),
+            "清空", alpha, IslandHit.TranslateClear);
+        bx += 86;
+        DrawPill(canvas, new SKRect(bx, y + buttonTop, bx + 106, y + buttonTop + 28),
+            "翻译剪贴板", alpha, IslandHit.TranslateClipboard);
+
+        string result = _translationState.Result;
+        var outCard = new SKRect(contentL, y + 188, contentR, y + 306);
         DrawCard(canvas, outCard, 16f, alpha * 0.86f);
         TextUtil.Draw(canvas, "译文", outCard.Left + 16, outCard.Top + 21, 10.5f,
             _theme.Text3(alpha), Fonts.UiSemi);
@@ -82,7 +95,8 @@ public sealed partial class IslandRenderer
         }
         else if (string.IsNullOrWhiteSpace(result))
         {
-            TextUtil.Draw(canvas, "译文会显示在这里", outCard.Left + 16, outCard.Top + 53, 12f,
+            TextUtil.Draw(canvas, "在输入框里输入或粘贴文字，然后按 Ctrl+Enter 翻译",
+                outCard.Left + 16, outCard.Top + 53, 12f,
                 _theme.Text3(alpha), Fonts.Ui);
         }
         else
@@ -94,11 +108,19 @@ public sealed partial class IslandRenderer
         }
 
         bool hasResult = !string.IsNullOrWhiteSpace(result);
-        DrawPill(canvas, new SKRect(contentL, y + 300, contentL + 104, y + 328),
+        DrawPill(canvas, new SKRect(contentL, y + 314, contentL + 104, y + 342),
             "复制译文", alpha, IslandHit.TranslateCopy, hasResult);
-        DrawPill(canvas, new SKRect(contentL + 114, y + 300, contentL + 218, y + 328),
+        DrawPill(canvas, new SKRect(contentL + 114, y + 314, contentL + 218, y + 342),
             "朗读译文", alpha, IslandHit.TranslateSpeak, hasResult);
     }
+
+    private SKColor InputSurfaceColor() => _theme.ResolvedName switch
+    {
+        "light" => new SKColor(248, 250, 255),
+        "sky" => new SKColor(245, 250, 254),
+        "rouge" => new SKColor(35, 22, 32),
+        _ => new SKColor(28, 30, 40)
+    };
 
     private void DrawSubtitlesPage(SKCanvas canvas, float contentL, float contentR,
         float y, float alpha)
@@ -176,16 +198,19 @@ public sealed partial class IslandRenderer
     }
 
     private void DrawPill(SKCanvas canvas, SKRect rect, string text, float alpha,
-        IslandHit hit, bool enabled = true)
+        IslandHit hit, bool enabled = true, bool primary = false)
     {
         bool hover = enabled && rect.Contains(_mouseX, _mouseY);
         using var bg = new SKPaint
         {
-            Color = hover ? _theme.Hover(alpha) : _theme.Card(alpha * (enabled ? 1.25f : 0.55f)),
+            Color = primary
+                ? (enabled ? _theme.Pill(alpha * (hover ? 1f : 0.88f)) : _theme.Card(alpha * 0.55f))
+                : hover ? _theme.Hover(alpha) : _theme.Card(alpha * (enabled ? 1.25f : 0.55f)),
             IsAntialias = true
         };
         canvas.DrawRoundRect(rect, rect.Height / 2f, rect.Height / 2f, bg);
         TextUtil.Draw(canvas, text, rect.MidX, rect.MidY + 4.2f, 11.5f,
+            primary && enabled ? _theme.PillText(alpha) :
             enabled ? _theme.Text(alpha) : _theme.Text3(alpha), Fonts.Ui, SKTextAlign.Center);
         if (enabled) _pageHits.Add((hit, rect, 0));
     }

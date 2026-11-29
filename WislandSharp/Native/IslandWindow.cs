@@ -37,6 +37,9 @@ public sealed class IslandWindow : NativeWindow, IDisposable
     private bool _passthrough;
     private int _snapshotRequest;
     private string _snapshotPath = Path.Combine(AppContext.BaseDirectory, "snapshot.png");
+    private readonly TranslationInputOverlay _translateInput;
+    private readonly System.Windows.Forms.Timer _translateInputTimer;
+    private bool _inputMode;
     private uint _shellHookMessage;
     private const int WM_APP_PAGE = 0x8000 + 0x57;
     private const int WM_APP_CLICK = 0x8000 + 0x58;
@@ -111,6 +114,11 @@ public sealed class IslandWindow : NativeWindow, IDisposable
             ExStyle = Win32.WS_EX_LAYERED | Win32.WS_EX_TOPMOST | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE
         };
         CreateHandle(cp);
+        _translateInput = new TranslationInputOverlay(SubmitTranslationInput);
+        _translateInput.FocusChanged += active => _renderer.SetTranslationInputActive(active);
+        _translateInputTimer = new System.Windows.Forms.Timer { Interval = 80 };
+        _translateInputTimer.Tick += (_, _) => SyncTranslationInput();
+        _translateInputTimer.Start();
         Win32.SetWindowDisplayAffinity(Handle,
             _liveBackdrop && _excludeFromCapture ? Win32.WDA_EXCLUDEFROMCAPTURE : Win32.WDA_NONE);
         int corner = Win32.DWMWCP_DONOTROUND;
@@ -188,6 +196,84 @@ public sealed class IslandWindow : NativeWindow, IDisposable
     }
 
     public void RequestFrame() => _wake.Set();
+
+    public void FillTranslationInput(string text)
+    {
+        _translateInput.SetText(text ?? "");
+        SyncTranslationInput();
+        if (_renderer.GetTranslationInputState().Visible)
+            _translateInput.FocusEditor();
+    }
+
+    public void ClearTranslationInput()
+    {
+        _translateInput.SetText("");
+        _translateInput.FocusEditor();
+    }
+
+    public void PasteTranslationClipboard()
+    {
+        try
+        {
+            string text = Clipboard.GetText()?.Trim() ?? "";
+            if (text.Length > 0) FillTranslationInput(text);
+        }
+        catch { }
+    }
+
+    public void FocusTranslationInput()
+    {
+        SyncTranslationInput();
+        _translateInput.FocusEditor();
+    }
+
+    public void SubmitTranslationInput()
+    {
+        SyncTranslationInput();
+        string text = _translateInput.GetText();
+        if (text.Length > 0) _renderer.SubmitTranslation(text);
+    }
+
+    private void SubmitTranslationInput(string text)
+    {
+        _renderer.SubmitTranslation(text);
+    }
+
+    private void SyncTranslationInput()
+    {
+        var state = _renderer.GetTranslationInputState();
+        if (!state.Visible || !_shown)
+        {
+            _renderer.SetTranslationInputActive(false);
+            _translateInput.HideOverlay();
+            SetInputMode(false);
+            return;
+        }
+
+        var rect = state.Rect;
+        _translateInput.SetScreenBounds(new Rectangle(
+            _screenX + (int)Math.Round(rect.Left * _scale),
+            _screenY + (int)Math.Round(rect.Top * _scale),
+            Math.Max(1, (int)Math.Round(rect.Width * _scale)),
+            Math.Max(1, (int)Math.Round(rect.Height * _scale))));
+        _translateInput.SetTheme(
+            System.Drawing.Color.FromArgb(state.Background.Alpha, state.Background.Red,
+                state.Background.Green, state.Background.Blue),
+            System.Drawing.Color.FromArgb(state.Foreground.Alpha, state.Foreground.Red,
+                state.Foreground.Green, state.Foreground.Blue),
+            state.Hint);
+        _translateInput.ShowOverlay();
+        SetInputMode(true);
+    }
+
+    private void SetInputMode(bool on)
+    {
+        if (_inputMode == on) return;
+        _inputMode = on;
+        long ex = Win32.GetWindowLongPtr(Handle, Win32.GWL_EXSTYLE).ToInt64();
+        ex = on ? ex & ~(long)Win32.WS_EX_NOACTIVATE : ex | (long)Win32.WS_EX_NOACTIVATE;
+        Win32.SetWindowLongPtr(Handle, Win32.GWL_EXSTYLE, new IntPtr(ex));
+    }
 
     public void SetPassthrough(bool on)
     {
@@ -436,6 +522,8 @@ public sealed class IslandWindow : NativeWindow, IDisposable
         _disposed = true;
         _stop = true;
         _wake.Set();
+        _translateInputTimer.Stop();
+        try { _translateInput.Dispose(); } catch { }
         try { Win32.UnregisterHotKey(Handle, 1); } catch { }
         try { Win32.UnregisterHotKey(Handle, 2); } catch { }
         try { Win32.UnregisterHotKey(Handle, 3); } catch { }

@@ -55,6 +55,11 @@ public sealed class SettingsForm : Form
     private readonly TextBox _translateModel = new();
     private readonly CheckBox _translateFallback = new();
 
+    private readonly CheckBox _indexEnabled = new();
+    private readonly TextBox _indexBase = new();
+    private readonly TextBox _indexModel = new();
+    private readonly ComboBox _indexTarget = new();
+
     private readonly TextBox _mimoKey = new();
     private readonly TextBox _mimoBase = new();
     private readonly TextBox _mimoAsr = new();
@@ -390,7 +395,7 @@ public sealed class SettingsForm : Form
     {
         _translateEnabled.Text = "启用翻译页和翻译快捷键";
         _translateEnabled.ForeColor = Fg;
-        _translateFallback.Text = "未填写 DeepSeek Key 时，使用 MiMo 文本模型翻译";
+        _translateFallback.Text = "Index-Translate 失败时，允许使用 MiMo 文本模型回退";
         _translateFallback.ForeColor = Fg;
         _showKeys.Text = "显示密钥";
         _showKeys.ForeColor = Fg;
@@ -415,10 +420,42 @@ public sealed class SettingsForm : Form
             ("en", "English"));
         StyleInput(_asrLanguage);
 
-        var translate = Group("翻译");
+        _indexEnabled.Text = "优先使用 B 站 Index-Translate（免费，无需 API Key）";
+        _indexEnabled.ForeColor = Fg;
+        StyleInput(_indexBase);
+        StyleInput(_indexModel);
+        _indexTarget.DropDownStyle = ComboBoxStyle.DropDownList;
+        AddCombo(_indexTarget,
+            ("zh", "简体中文"),
+            ("en", "English"),
+            ("ja", "日本語"),
+            ("ko", "한국어"),
+            ("fr", "Français"),
+            ("de", "Deutsch"),
+            ("es", "Español"),
+            ("ru", "Русский"));
+        StyleInput(_indexTarget);
+
+        var index = Group("Index-Translate（B站开源 / 免费）");
+        var ig = Grid(5);
+        AddRow(ig, 0, "", _indexEnabled);
+        AddRow(ig, 1, "Base URL", _indexBase);
+        AddRow(ig, 2, "模型", _indexModel);
+        AddRow(ig, 3, "目标语言", _indexTarget);
+        ig.Controls.Add(new Label
+        {
+            Text = "免费公共接口，自动识别源语言；失败时才会尝试下面的备用 DeepSeek / MiMo。",
+            AutoSize = true,
+            ForeColor = Muted,
+            Padding = new Padding(0, 2, 0, 6)
+        }, 1, 4);
+        index.Controls.Add(ig);
+        AddGroup(flow, index);
+
+        var translate = Group("备用翻译（DeepSeek / MiMo）");
         var tg = Grid(5);
         AddRow(tg, 0, "", _translateEnabled);
-        AddRow(tg, 1, "DeepSeek API Key", _translateKey);
+        AddRow(tg, 1, "DeepSeek API Key（可选）", _translateKey);
         AddRow(tg, 2, "Base URL", _translateBase);
         AddRow(tg, 3, "模型", _translateModel);
         AddRow(tg, 4, "", _translateFallback);
@@ -482,7 +519,7 @@ public sealed class SettingsForm : Form
         note.Controls.Add(new Label
         {
             Text = "MiMo ASR 当前支持中英双语和中文方言；日语等语言无法保证识别准确率。\n" +
-                   "文本翻译优先使用 DeepSeek；未填写时可将 MiMo 文本模型作为回退。\n" +
+                   "文本翻译优先使用 B 站 Index-Translate；DeepSeek / MiMo 只在 Index 失败且已配置时回退。\n" +
                    "API Key 只保存在本机 config.json，不会写入源码或发布包。",
             AutoSize = true,
             ForeColor = Muted,
@@ -562,6 +599,11 @@ public sealed class SettingsForm : Form
         _translateModel.Text = source.Translate.Model;
         _translateFallback.Checked = source.Translate.FallbackToMimo;
 
+        _indexEnabled.Checked = source.IndexTranslate.Enabled;
+        _indexBase.Text = source.IndexTranslate.BaseUrl;
+        _indexModel.Text = source.IndexTranslate.Model;
+        SelectKey(_indexTarget, source.IndexTranslate.TargetLanguage);
+
         _mimoKey.Text = source.Mimo.ApiKey;
         _mimoBase.Text = source.Mimo.BaseUrl;
         _mimoAsr.Text = source.Mimo.AsrModel;
@@ -631,6 +673,11 @@ public sealed class SettingsForm : Form
         _config.Translate.BaseUrl = Fallback(_translateBase.Text, "https://api.deepseek.com");
         _config.Translate.Model = Fallback(_translateModel.Text, "deepseek-chat");
         _config.Translate.FallbackToMimo = _translateFallback.Checked;
+
+        _config.IndexTranslate.Enabled = _indexEnabled.Checked;
+        _config.IndexTranslate.BaseUrl = Fallback(_indexBase.Text, "https://index-translate.bilibili.com/v1");
+        _config.IndexTranslate.Model = Fallback(_indexModel.Text, "Index-Translate-35B-A3B");
+        _config.IndexTranslate.TargetLanguage = Fallback(SelectedKey(_indexTarget), "zh");
 
         _config.Mimo.ApiKey = _mimoKey.Text.Trim();
         _config.Mimo.BaseUrl = Fallback(_mimoBase.Text, "https://api.xiaomimimo.com/v1");

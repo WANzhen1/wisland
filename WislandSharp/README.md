@@ -49,9 +49,9 @@ Win32 透明分层窗口 + Skia 逐帧绘制。
 - 股票：腾讯财经公开行情，自选列表来自配置。
 - 控制：系统音量、静音、音频峰值律动、亮度（支持的显示器）、WLAN/蓝牙设置入口；音量与亮度滑条支持按住拖动。
 - 剪贴板：最近 10 条文本，点击回填到剪贴板。
-- 翻译：自动识别日语、英语或其他源语言并翻译成简体中文；支持翻译剪贴板、独立翻译窗口、复制译文和 MiMo TTS 朗读。
+- 翻译：默认使用 B 站开源的 Index-Translate 免费公共 API，自动识别源语言并翻译成简体中文；刘海展开到翻译页后直接在卡片内输入，`Ctrl+Enter` 翻译，不需要再打开独立翻译窗口。支持粘贴剪贴板、复制译文和 MiMo TTS 朗读。
 - 实时字幕：WASAPI 系统回环或麦克风采集，能量 VAD 自动断句，MiMo ASR 识别，按句翻译成中文；展开页保留历史，收起态可显示两行字幕。
-- 设置面板：新增“翻译字幕”页，可配置 DeepSeek / MiMo Key、模型、音色、识别语言、音频源、断句参数和字幕停留时间；Key 使用密码框显示。
+- 设置面板：新增“翻译字幕”页，可配置 Index-Translate、备用 DeepSeek / MiMo、模型、音色、识别语言、音频源、断句参数和字幕停留时间；Key 使用密码框显示。
 - 主题：自动 / 浅色 / 深色 / 胭脂撞色 / 晴空渐变。
 - 托盘菜单：显示隐藏、主题、编辑配置、重新加载、退出。
 - 配置编辑：内置 JSON 编辑器，保存前校验格式，保存后自动重新加载；不依赖 Windows Notepad。
@@ -125,6 +125,13 @@ bin\Release\net10.0-windows10.0.19041.0\Wisland.exe
     "model": "deepseek-chat",
     "fallback_to_mimo": true
   },
+  "index_translate": {
+    "enabled": true,
+    "base_url": "https://index-translate.bilibili.com/v1",
+    "model": "Index-Translate-35B-A3B",
+    "target_language": "zh",
+    "max_tokens": 1024
+  },
   "mimo": {
     "api_key": "",
     "base_url": "https://api.xiaomimimo.com/v1",
@@ -160,8 +167,11 @@ bin\Release\net10.0-windows10.0.19041.0\Wisland.exe
 - `notify.toast_apps`: 通知 Handler 的 PrimaryId 前缀到 QQ/微信/邮件的映射，默认已覆盖常见前缀。
 - `notify.open`: 点击消息时优先启动的应用路径；留空则尝试唤起正在运行的 QQ/Weixin/Thunderbird 窗口。
 - `notify.flash_processes`: 任务栏闪烁进程到 QQ/微信/邮件的映射；通知数据库不可用时用它兜底。
-- `translate.api_key`: DeepSeek API Key；填写后优先使用 DeepSeek 翻译。
-- `translate.fallback_to_mimo`: 未填写 DeepSeek Key 时，使用 `mimo.chat_model` 做翻译回退。
+- `index_translate.enabled`: 是否使用 B 站 Index-Translate 免费公共接口。
+- `index_translate.base_url` / `model`: 默认 `https://index-translate.bilibili.com/v1` 和 `Index-Translate-35B-A3B`。
+- `index_translate.target_language`: 目标语言，默认 `zh`。
+- `translate.api_key`: 备用 DeepSeek API Key；只有 Index-Translate 请求失败且这里填写了 Key 时才会使用。
+- `translate.fallback_to_mimo`: Index-Translate 失败后，是否允许用 `mimo.chat_model` 做备用翻译。
 - `mimo.api_key`: 小米 MiMo API Key，ASR、TTS 和 MiMo 文本翻译共用。
 - `mimo.asr_language`: `auto` / `zh` / `en`；`auto` 适合中英混合内容，不保证日语识别。
 - `mimo.voice`: TTS 音色，默认“冰糖”。
@@ -211,7 +221,7 @@ WislandSharp/
 └─ UI/
    ├─ IslandRenderer*.cs         收起态 / 展开面板 / 页面绘制与命中
    ├─ PetFace.cs                 发光双眼小形象
-   ├─ TranslationForm.cs         独立翻译窗口
+   ├─ TranslationInputOverlay.cs 无边框内联翻译输入框
    └─ TextUtil.cs                字体与文本测量
 ```
 
@@ -221,3 +231,5 @@ WislandSharp/
 原项目的视觉设计、交互思路与文案版权归原作者所有。
 
 媒体控制图标来自 Lucide，ISC License；完整声明见 `THIRD-PARTY-NOTICES.md`。
+
+翻译接口使用 B 站开源的 [Index-Translate](https://github.com/bilibili/Index-Translate) 公共 API（Apache-2.0）。
