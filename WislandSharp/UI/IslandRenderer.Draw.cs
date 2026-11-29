@@ -216,9 +216,13 @@ public sealed partial class IslandRenderer
             using var hover = new SKPaint { Color = _theme.Hover(alpha), IsAntialias = true };
             canvas.DrawCircle(_compactPlayRect.MidX, _compactPlayRect.MidY, 13f, hover);
         }
-        TextUtil.Draw(canvas, _mediaState.Playing ? "\uE769" : "\uE768",
-            _compactPlayRect.MidX, _compactPlayRect.MidY + 5, 14f, _theme.Text(alpha),
-            Fonts.Icon, SKTextAlign.Center);
+        float compactIcon = 13f;
+        LucideIcons.Draw(canvas, _mediaState.Playing ? LucideIcons.Pause : LucideIcons.Play,
+            new SKRect(_compactPlayRect.MidX - compactIcon / 2f,
+                _compactPlayRect.MidY - compactIcon / 2f,
+                _compactPlayRect.MidX + compactIcon / 2f,
+                _compactPlayRect.MidY + compactIcon / 2f),
+            _theme.Text(alpha), 2.1f);
 
         float barsW = 26;
         float bx = _compactPlayRect.Left - 7 - barsW;
@@ -359,7 +363,13 @@ public sealed partial class IslandRenderer
         DrawCover(canvas, coverRect, 16f, alpha);
 
         string title = string.IsNullOrWhiteSpace(_mediaState.Title) ? "未在播放" : _mediaState.Title;
-        string artist = string.IsNullOrWhiteSpace(_mediaState.Artist) ? "选择一首歌开始" : _mediaState.Artist;
+        string artist = !string.IsNullOrWhiteSpace(_mediaState.Artist)
+            ? _mediaState.Artist
+            : !_mediaState.HasSession
+                ? "选择一首歌开始"
+                : !string.IsNullOrWhiteSpace(_mediaState.AppName)
+                    ? _mediaState.AppName
+                    : "未知艺术家";
         TextUtil.Draw(canvas, TextUtil.Ellipsize(title, mediaW - 100, 14f, Fonts.UiSemi),
             coverRect.Right + 12, mediaRect.Top + 32, 14f, _theme.Text(alpha), Fonts.UiSemi);
         TextUtil.Draw(canvas, TextUtil.Ellipsize(artist, mediaW - 100, 11.5f, Fonts.Ui),
@@ -373,22 +383,22 @@ public sealed partial class IslandRenderer
         float ratio = dur > 0 ? (float)Math.Clamp(pos / dur, 0, 1) : 0;
         DrawProgress(canvas, progress, ratio, alpha);
         TextUtil.Draw(canvas, TextUtil.FormatTime(pos), progress.Left, progress.Bottom + 16, 10.5f, _theme.Text3(alpha), Fonts.Num);
-        TextUtil.Draw(canvas, TextUtil.FormatTime(dur), progress.Right, progress.Bottom + 16, 10.5f,
+        TextUtil.Draw(canvas, dur > 0 ? TextUtil.FormatTime(dur) : "--:--",
+            progress.Right, progress.Bottom + 16, 10.5f,
             _theme.Text3(alpha), Fonts.Num, SKTextAlign.Right);
 
         float btnY = mediaRect.Top + 140;
-        var prev = new SKRect(mediaRect.Left + 36, btnY - 15, mediaRect.Left + 66, btnY + 15);
-        var play = new SKRect(mediaRect.MidX - 17, btnY - 17, mediaRect.MidX + 17, btnY + 17);
-        var next = new SKRect(mediaRect.Right - 66, btnY - 15, mediaRect.Right - 36, btnY + 15);
-        _pageHits.Add((IslandHit.MediaPrevious, prev, 0));
-        _pageHits.Add((IslandHit.MediaPlay, play, 0));
-        _pageHits.Add((IslandHit.MediaNext, next, 0));
-        using (var playBg = new SKPaint { Color = _theme.Card(alpha * 1.7f), IsAntialias = true })
-            canvas.DrawCircle(play.MidX, play.MidY, 17f, playBg);
-        TextUtil.Draw(canvas, "\uE892", prev.MidX, prev.MidY + 5, 18f, _theme.Text(alpha * 0.86f), Fonts.Icon, SKTextAlign.Center);
-        TextUtil.Draw(canvas, _mediaState.Playing ? "\uE769" : "\uE768", play.MidX, play.MidY + 6, 20f,
-            _theme.Text(alpha), Fonts.Icon, SKTextAlign.Center);
-        TextUtil.Draw(canvas, "\uE893", next.MidX, next.MidY + 5, 18f, _theme.Text(alpha * 0.86f), Fonts.Icon, SKTextAlign.Center);
+        float cx = mediaRect.MidX;
+        var prev = new SKRect(cx - 74, btnY - 18, cx - 38, btnY + 18);
+        var play = new SKRect(cx - 19, btnY - 19, cx + 19, btnY + 19);
+        var next = new SKRect(cx + 38, btnY - 18, cx + 74, btnY + 18);
+        bool hasSession = _mediaState.HasSession;
+        DrawMediaControl(canvas, prev, LucideIcons.SkipBack, false,
+            hasSession && _mediaState.CanPrevious, alpha, IslandHit.MediaPrevious);
+        DrawMediaControl(canvas, play, _mediaState.Playing ? LucideIcons.Pause : LucideIcons.Play, true,
+            hasSession, alpha, IslandHit.MediaPlay);
+        DrawMediaControl(canvas, next, LucideIcons.SkipForward, false,
+            hasSession && _mediaState.CanNext, alpha, IslandHit.MediaNext);
 
         float petCx = contentL + (contentR - contentL) * 0.52f;
         _pet.Draw(canvas, petCx, y + 80f, 2.3f, alpha, _theme);
@@ -431,6 +441,37 @@ public sealed partial class IslandRenderer
         TextUtil.Draw(canvas, label, rect.MidX, y + 52, 11f,
             active ? _theme.PillText(alpha) : _theme.Text2(alpha), Fonts.Ui, SKTextAlign.Center);
         _pageHits.Add((hit, rect, 0));
+    }
+
+    private void DrawMediaControl(SKCanvas canvas, SKRect rect, string icon, bool primary,
+        bool enabled, float alpha, IslandHit hit)
+    {
+        bool hover = enabled && rect.Contains(_mouseX, _mouseY);
+        if (primary)
+        {
+            using var bg = new SKPaint
+            {
+                Color = enabled
+                    ? hover ? _theme.Pill(alpha) : _theme.Card(alpha * 1.7f)
+                    : _theme.Card(alpha * 0.7f),
+                IsAntialias = true
+            };
+            canvas.DrawCircle(rect.MidX, rect.MidY, rect.Width / 2f, bg);
+        }
+        else if (hover)
+        {
+            using var bg = new SKPaint { Color = _theme.Hover(alpha), IsAntialias = true };
+            canvas.DrawRoundRect(rect, 11f, 11f, bg);
+        }
+
+        float size = primary ? 17f : 16f;
+        var iconRect = new SKRect(rect.MidX - size / 2f, rect.MidY - size / 2f,
+            rect.MidX + size / 2f, rect.MidY + size / 2f);
+        SKColor color = !enabled
+            ? _theme.Text3(alpha * 0.62f)
+            : primary ? _theme.PillText(alpha) : _theme.Text2(alpha);
+        LucideIcons.Draw(canvas, icon, iconRect, color, primary ? 2.25f : 2.1f);
+        if (enabled) _pageHits.Add((hit, rect, 0));
     }
 
     private void DrawLauncher(SKCanvas canvas, SKRect rect, LauncherItem item, float alpha)
