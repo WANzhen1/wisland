@@ -187,6 +187,8 @@ public enum IslandHit
     MessageClear,
     NotificationRow,
     TranslateClipboard,
+    TranslateTarget,
+    TranslateTargetOption,
     TranslateInput,
     TranslateSubmit,
     TranslatePaste,

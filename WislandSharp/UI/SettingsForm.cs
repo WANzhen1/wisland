@@ -425,15 +425,8 @@ public sealed class SettingsForm : Form
         StyleInput(_indexBase);
         StyleInput(_indexModel);
         _indexTarget.DropDownStyle = ComboBoxStyle.DropDownList;
-        AddCombo(_indexTarget,
-            ("zh", "简体中文"),
-            ("en", "English"),
-            ("ja", "日本語"),
-            ("ko", "한국어"),
-            ("fr", "Français"),
-            ("de", "Deutsch"),
-            ("es", "Español"),
-            ("ru", "Русский"));
+        AddCombo(_indexTarget, TranslationLanguages.All
+            .Select(x => (x.Code, x.Label)).ToArray());
         StyleInput(_indexTarget);
 
         var index = Group("Index-Translate（B站开源 / 免费）");

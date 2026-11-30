@@ -85,6 +85,7 @@ public sealed partial class IslandRenderer
     private bool _translateInputActive;
     private bool _translateInputHovered;
     private long _translateInputHoldUntil;
+    private bool _translateTargetMenuOpen;
     private string _translateFeedback = "";
     private long _translateFeedbackUntil;
     private bool _translateFeedbackError;
@@ -507,6 +508,7 @@ public sealed partial class IslandRenderer
             _navIndex = Math.Clamp(index, 0, _navIcons.Length - 1);
             _expanded = true;
             _leaveSince = 0;
+            _translateTargetMenuOpen = false;
         }
     }
 
@@ -718,6 +720,16 @@ public sealed partial class IslandRenderer
         _actions.FocusTranslationInput?.Invoke();
     }
 
+    private void SetTranslateTargetLocked(string code)
+    {
+        TranslationLanguage language = TranslationLanguages.Resolve(code);
+        _translateTargetMenuOpen = false;
+        _config.IndexTranslate.TargetLanguage = language.Code;
+        try { _config.Save(); } catch { }
+        ShowTranslateFeedback("目标语言：" + language.Label, false, IslandHit.TranslateTarget, 2.4);
+        _actions.SubmitTranslationInput?.Invoke();
+    }
+
     public void ClearTranslation()
     {
         _translate.Clear();
@@ -922,6 +934,7 @@ public sealed partial class IslandRenderer
             if (_expanded)
             {
                 _navIndex = (_navIndex + (delta < 0 ? 1 : _navIcons.Length - 1)) % _navIcons.Length;
+                _translateTargetMenuOpen = false;
                 return;
             }
             var views = new[] { "clock", "pet", "music" };
@@ -938,6 +951,24 @@ public sealed partial class IslandRenderer
         bool dbl = now - _lastClick < 360 &&
                    Math.Abs(x - _lastClickX) < 8 && Math.Abs(y - _lastClickY) < 8;
         _lastClick = now;
+        if (_translateTargetMenuOpen)
+        {
+            bool keepOpen = false;
+            foreach (var pageHit in _pageHits)
+            {
+                if (!pageHit.Rect.Contains(x, y)) continue;
+                if (pageHit.Hit is IslandHit.TranslateTarget or IslandHit.TranslateTargetOption)
+                {
+                    keepOpen = true;
+                    break;
+                }
+            }
+            if (!keepOpen)
+            {
+                _translateTargetMenuOpen = false;
+                _actions.RequestRender?.Invoke();
+            }
+        }
         _lastClickX = x;
         _lastClickY = y;
 
@@ -964,6 +995,7 @@ public sealed partial class IslandRenderer
             if (_navHits[i].Rect.Contains(x, y))
             {
                 _navIndex = i;
+                _translateTargetMenuOpen = false;
                 return;
             }
         }
@@ -1059,6 +1091,14 @@ public sealed partial class IslandRenderer
                     return;
                 case IslandHit.TranslateClipboard:
                     TranslateClipboard();
+                    return;
+                case IslandHit.TranslateTarget:
+                    _translateTargetMenuOpen = !_translateTargetMenuOpen;
+                    _actions.RequestRender?.Invoke();
+                    return;
+                case IslandHit.TranslateTargetOption:
+                    if (hit.Index >= 0 && hit.Index < TranslationLanguages.All.Count)
+                        SetTranslateTargetLocked(TranslationLanguages.All[hit.Index].Code);
                     return;
                 case IslandHit.TranslateInput:
                     _actions.FocusTranslationInput?.Invoke();
@@ -1179,6 +1219,7 @@ public sealed partial class IslandRenderer
                     now - _leaveSince >= _config.Island.CollapseDelayMs)
                     _expanded = false;
             }
+            if (!_expanded) _translateTargetMenuOpen = false;
 
             _expand.To(_expanded ? 1f : 0f);
             _expand.Step(springDt, 260f, 30f);
@@ -1262,18 +1303,22 @@ public sealed partial class IslandRenderer
         return (w, 34);
     }
 
-    private int PageHeight(int page) => page switch
+    private int PageHeight(int page)
     {
-        0 => 252,
-        1 => 300,
-        2 => 300,
-        3 => 338,
-        4 => 300,
-        5 => 300,
-        6 => 356,
-        7 => 330,
-        _ => 260
-    };
+        if (page == 6 && _translateTargetMenuOpen) return 416;
+        return page switch
+        {
+            0 => 252,
+            1 => 300,
+            2 => 300,
+            3 => 338,
+            4 => 300,
+            5 => 300,
+            6 => 356,
+            7 => 330,
+            _ => 260
+        };
+    }
 
     private void UpdateLayoutLocked(float expand)
     {

@@ -6,7 +6,7 @@ Navigation and media icon geometry in `UI/LucideIcons.cs` is from
 [Lucide](https://lucide.dev) (`lucide-static` v1.84.0; `home`,
 `message-circle-more`, `trending-up`, `sun`, `sliders-horizontal`,
 `clipboard`, `languages`, `mic`, `settings`, `play`, `pause`,
-`skip-back`, `skip-forward`).
+`skip-back`, `skip-forward`, `chevron-down`, `check`).
 
 ISC License
 

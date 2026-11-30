@@ -32,7 +32,8 @@ public sealed partial class IslandRenderer
             !string.IsNullOrWhiteSpace(_translationState.Error) ? _translationState.Error :
             !string.IsNullOrWhiteSpace(_translationState.Result)
                 ? (_translationState.Provider.Length > 0 ? _translationState.Provider : "翻译完成")
-                : "Index-Translate · 自动识别 → 中文";
+                : "Index-Translate · 自动识别 → " +
+                  TranslationLanguages.Label(_config.IndexTranslate.TargetLanguage);
         long now = Environment.TickCount64;
         if (now < _translateFeedbackUntil)
             status = _translateFeedback;
@@ -82,12 +83,24 @@ public sealed partial class IslandRenderer
         bx += 86;
         DrawPill(canvas, new SKRect(bx, y + buttonTop, bx + 106, y + buttonTop + 28),
             "翻译剪贴板", alpha, IslandHit.TranslateClipboard);
+        var targetRect = new SKRect(contentR - 154, y + buttonTop, contentR,
+            y + buttonTop + 28);
+        DrawTranslateTargetButton(canvas, targetRect, alpha);
 
         string result = _translationState.Result;
         var outCard = new SKRect(contentL, y + 188, contentR, y + 306);
         DrawCard(canvas, outCard, 16f, alpha * 0.86f);
-        TextUtil.Draw(canvas, "译文", outCard.Left + 16, outCard.Top + 21, 10.5f,
+        TranslationLanguage targetLanguage = TranslationLanguages.Resolve(
+            _config.IndexTranslate.TargetLanguage);
+        float resultLabelX = outCard.Left + 16;
+        TextUtil.Draw(canvas, "译文", resultLabelX, outCard.Top + 21, 10.5f,
             _theme.Text3(alpha), Fonts.UiSemi);
+        resultLabelX += TextUtil.Measure("译文", 10.5f, Fonts.UiSemi);
+        TextUtil.Draw(canvas, " · ", resultLabelX, outCard.Top + 21, 10.5f,
+            _theme.Text3(alpha), Fonts.UiSemi);
+        resultLabelX += TextUtil.Measure(" · ", 10.5f, Fonts.UiSemi);
+        TextUtil.Draw(canvas, targetLanguage.Label, resultLabelX, outCard.Top + 21, 10.5f,
+            _theme.Text3(alpha), LanguageLabelTypeface(targetLanguage.Code));
         if (!string.IsNullOrWhiteSpace(_translationState.Error))
         {
             TextUtil.Draw(canvas, TextUtil.Ellipsize(_translationState.Error, outCard.Width - 32,
@@ -108,10 +121,13 @@ public sealed partial class IslandRenderer
         }
         else
         {
+            string targetCode = TranslationLanguages.Resolve(
+                _config.IndexTranslate.TargetLanguage).Code;
+            var style = TranslationTextStyle(targetCode);
             DrawWrappedText(canvas, result,
                 new SKRect(outCard.Left + 16, outCard.Top + 31,
                     outCard.Right - 16, outCard.Bottom - 8),
-                14f, _theme.Text(alpha), Fonts.UiSemi, 4, 22f);
+                style.Size, _theme.Text(alpha), style.Typeface, 4, style.LineHeight);
         }
 
         bool hasResult = !string.IsNullOrWhiteSpace(result);
@@ -130,6 +146,8 @@ public sealed partial class IslandRenderer
             TextUtil.Draw(canvas, feedback, contentR, y + 332, 10.5f,
                 color.WithAlpha((byte)(255 * alpha * fade)), Fonts.UiSemi, SKTextAlign.Right);
         }
+        if (_translateTargetMenuOpen)
+            DrawTranslateTargetMenu(canvas, targetRect, alpha);
     }
 
     private SKColor InputSurfaceColor() => _theme.ResolvedName switch
@@ -139,6 +157,23 @@ public sealed partial class IslandRenderer
         "rouge" => new SKColor(35, 22, 32),
         _ => new SKColor(28, 30, 40)
     };
+
+    private static (SKTypeface Typeface, float Size, float LineHeight) TranslationTextStyle(
+        string languageCode) => languageCode switch
+    {
+        "ja" => (Fonts.Japanese, 14.5f, 23f),
+        "ko" => (Fonts.Korean, 14.5f, 23f),
+        "zh" => (Fonts.UiSemi, 14f, 22f),
+        _ => (Fonts.Latin, 15f, 23f)
+    };
+
+    private static SKTypeface LanguageLabelTypeface(string languageCode) =>
+        TranslationLanguages.Resolve(languageCode).Code switch
+        {
+            "zh" => Fonts.UiSemi,
+            "ja" => Fonts.Japanese,
+            _ => Fonts.Latin
+        };
 
     private void DrawSubtitlesPage(SKCanvas canvas, float contentL, float contentR,
         float y, float alpha)
@@ -231,7 +266,11 @@ public sealed partial class IslandRenderer
             primary && enabled ? _theme.PillText(alpha) :
             enabled ? _theme.Text(alpha) : _theme.Text3(alpha), Fonts.Ui, SKTextAlign.Center);
         if (enabled) _pageHits.Add((hit, rect, 0));
+        DrawPillPulse(canvas, rect, alpha, hit);
+    }
 
+    private void DrawPillPulse(SKCanvas canvas, SKRect rect, float alpha, IslandHit hit)
+    {
         long now = Environment.TickCount64;
         if (_translatePulseUntil > now && _translatePulseHit == hit)
         {
@@ -250,6 +289,88 @@ public sealed partial class IslandRenderer
                 IsAntialias = true
             };
             canvas.DrawRoundRect(ring, ring.Height / 2f, ring.Height / 2f, pulse);
+        }
+    }
+
+    private void DrawTranslateTargetButton(SKCanvas canvas, SKRect rect, float alpha)
+    {
+        bool hover = rect.Contains(_mouseX, _mouseY) || _translateTargetMenuOpen;
+        using var bg = new SKPaint
+        {
+            Color = hover ? _theme.Hover(alpha) : _theme.Card(alpha * 1.25f),
+            IsAntialias = true
+        };
+        canvas.DrawRoundRect(rect, rect.Height / 2f, rect.Height / 2f, bg);
+
+        SKColor color = hover ? _theme.Text(alpha) : _theme.Text(alpha * 0.88f);
+        TranslationLanguage language = TranslationLanguages.Resolve(
+            _config.IndexTranslate.TargetLanguage);
+        const string prefix = "译至 ";
+        float prefixWidth = TextUtil.Measure(prefix, 11.5f, Fonts.Ui);
+        SKTypeface labelTypeface = LanguageLabelTypeface(language.Code);
+        string label = TextUtil.Ellipsize(language.Label,
+            Math.Max(20f, rect.Width - prefixWidth - 44f), 11.5f, labelTypeface);
+        TextUtil.Draw(canvas, prefix, rect.Left + 14, rect.MidY + 4.2f, 11.5f,
+            color, Fonts.Ui);
+        TextUtil.Draw(canvas, label, rect.Left + 14 + prefixWidth, rect.MidY + 4.2f,
+            11.5f, color, labelTypeface);
+        LucideIcons.DrawCentered(canvas, LucideIcons.ChevronDown, rect.Right - 14,
+            rect.MidY, 12f, color, 1.8f);
+        _pageHits.Add((IslandHit.TranslateTarget, rect, 0));
+        DrawPillPulse(canvas, rect, alpha, IslandHit.TranslateTarget);
+    }
+
+    private void DrawTranslateTargetMenu(SKCanvas canvas, SKRect anchor, float alpha)
+    {
+        const float width = 184f;
+        const float rowHeight = 26f;
+        const float padding = 6f;
+        float height = padding * 2f + rowHeight * TranslationLanguages.All.Count;
+        var menu = new SKRect(anchor.Right - width, anchor.Bottom + 6f,
+            anchor.Right, anchor.Bottom + 6f + height);
+        using (var bg = new SKPaint
+               {
+                   Color = InputSurfaceColor().WithAlpha(
+                       (byte)Math.Clamp((int)(250 * alpha), 0, 255)),
+                   IsAntialias = true
+               })
+            canvas.DrawRoundRect(menu, 14f, 14f, bg);
+        using (var rim = new SKPaint
+               {
+                   Color = _theme.Outline(alpha * 0.72f),
+                   Style = SKPaintStyle.Stroke,
+                   StrokeWidth = 1f,
+                   IsAntialias = true
+               })
+            canvas.DrawRoundRect(menu, 14f, 14f, rim);
+
+        string selectedCode = TranslationLanguages.Resolve(
+            _config.IndexTranslate.TargetLanguage).Code;
+        float top = menu.Top + padding;
+        for (int i = 0; i < TranslationLanguages.All.Count; i++)
+        {
+            TranslationLanguage language = TranslationLanguages.All[i];
+            var row = new SKRect(menu.Left + 5f, top, menu.Right - 5f, top + rowHeight);
+            bool selected = string.Equals(language.Code, selectedCode,
+                StringComparison.OrdinalIgnoreCase);
+            bool hover = row.Contains(_mouseX, _mouseY);
+            if (selected || hover)
+            {
+                using var bg = new SKPaint
+                {
+                    Color = selected ? _theme.Accent(alpha * 0.16f) : _theme.Hover(alpha * 0.9f),
+                    IsAntialias = true
+                };
+                canvas.DrawRoundRect(row, 9f, 9f, bg);
+            }
+            TextUtil.Draw(canvas, language.Label, row.Left + 12, row.MidY + 4.2f, 11.5f,
+                selected ? _theme.Text(alpha) : _theme.Text2(alpha),
+                LanguageLabelTypeface(language.Code));
+            if (selected)
+                LucideIcons.DrawCentered(canvas, LucideIcons.Check, row.Right - 14f,
+                    row.MidY, 12f, _theme.Accent(alpha), 1.9f);
+            _pageHits.Add((IslandHit.TranslateTargetOption, row, i));
+            top += rowHeight;
         }
     }
 

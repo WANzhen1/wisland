@@ -12,6 +12,12 @@ internal static class Fonts
         ?? SKTypeface.FromFamilyName("Segoe UI") ?? Ui;
     public static readonly SKTypeface NumSemi = SKTypeface.FromFamilyName("Segoe UI Variable Display", SKFontStyleWeight.SemiBold, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright)
         ?? Num;
+    public static readonly SKTypeface Latin = SKTypeface.FromFamilyName("Segoe UI Variable Text")
+        ?? SKTypeface.FromFamilyName("Segoe UI") ?? Ui;
+    public static readonly SKTypeface Japanese = SKTypeface.FromFamilyName("Yu Gothic UI")
+        ?? Latin;
+    public static readonly SKTypeface Korean = SKTypeface.FromFamilyName("Malgun Gothic")
+        ?? Latin;
     public static readonly SKTypeface Icon = SKTypeface.FromFamilyName("Segoe Fluent Icons")
         ?? SKTypeface.FromFamilyName("Segoe MDL2 Assets") ?? Ui;
 }

@@ -19,12 +19,6 @@ public sealed class TranslationException : Exception
 
 public sealed class TranslationService : IDisposable
 {
-    private const string TextPrompt =
-        "你是专业翻译。把用户给出的文本翻译成简体中文。\n" +
-        "源文本可能是日语、英语或其他语言，请自动判断语言并直接翻译。\n" +
-        "只输出译文，不加解释、原文、引号或前后缀。保留原文语气、情绪、时态、否定和疑问，保留段落与换行。\n" +
-        "如果输入只是一个单词或短词组：第一行给出中文释义；第二行写读音（日语用假名，英语用 IPA）并附一句简短用法。";
-
     private const string SubtitlePrompt =
         "你是视频字幕翻译。把用户给出的一句台词翻译成简体中文。\n" +
         "源语言可能是日语、英语或其他语言，请自动判断。只输出译文，不加解释、注音、原文或引号。\n" +
@@ -134,11 +128,13 @@ public sealed class TranslationService : IDisposable
         {
             if (!_config.Translate.Enabled)
                 throw new TranslationException("翻译功能已在设置中关闭");
+            string target = subtitle ? "zh" : _config.IndexTranslate.TargetLanguage;
             if (_config.IndexTranslate.Enabled)
             {
                 try
                 {
-                    return await TranslateIndexAsync(text, context, subtitle, ct).ConfigureAwait(false);
+                    return await TranslateIndexAsync(text, context, subtitle, target, ct)
+                        .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -150,9 +146,11 @@ public sealed class TranslationService : IDisposable
                 }
             }
             if (!string.IsNullOrWhiteSpace(_config.Translate.ApiKey))
-                return await TranslateDeepSeekAsync(text, context, subtitle, ct).ConfigureAwait(false);
+                return await TranslateDeepSeekAsync(text, context, subtitle, target, ct)
+                    .ConfigureAwait(false);
             if (_config.Translate.FallbackToMimo && _mimo.HasKey)
-                return await TranslateMimoAsync(text, context, subtitle, ct).ConfigureAwait(false);
+                return await TranslateMimoAsync(text, context, subtitle, target, ct)
+                    .ConfigureAwait(false);
             throw new TranslationException("Index-Translate 已关闭，且未配置备用翻译 Key");
         }
         finally
@@ -162,7 +160,7 @@ public sealed class TranslationService : IDisposable
     }
 
     private async Task<string> TranslateDeepSeekAsync(string text, IReadOnlyList<string>? context,
-        bool subtitle, CancellationToken ct)
+        bool subtitle, string target, CancellationToken ct)
     {
         string baseUrl = string.IsNullOrWhiteSpace(_config.Translate.BaseUrl)
             ? "https://api.deepseek.com"
@@ -170,7 +168,7 @@ public sealed class TranslationService : IDisposable
         string model = string.IsNullOrWhiteSpace(_config.Translate.Model)
             ? "deepseek-chat"
             : _config.Translate.Model;
-        var payload = BuildPayload(model, text, context, subtitle, false);
+        var payload = BuildPayload(model, text, context, subtitle, target, false);
         using var request = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/chat/completions");
         request.Headers.Authorization =
             new AuthenticationHeaderValue("Bearer", _config.Translate.ApiKey.Trim());
@@ -185,7 +183,7 @@ public sealed class TranslationService : IDisposable
     }
 
     private async Task<string> TranslateIndexAsync(string text, IReadOnlyList<string>? context,
-        bool subtitle, CancellationToken ct)
+        bool subtitle, string targetCode, CancellationToken ct)
     {
         string baseUrl = string.IsNullOrWhiteSpace(_config.IndexTranslate.BaseUrl)
             ? "https://index-translate.bilibili.com/v1"
@@ -193,7 +191,7 @@ public sealed class TranslationService : IDisposable
         string model = string.IsNullOrWhiteSpace(_config.IndexTranslate.Model)
             ? "Index-Translate-35B-A3B"
             : _config.IndexTranslate.Model.Trim();
-        string target = LanguageName(_config.IndexTranslate.TargetLanguage);
+        string target = TranslationLanguages.PromptName(targetCode);
         string prompt = BuildIndexPrompt(text, context, subtitle, target);
         int configured = Math.Clamp(_config.IndexTranslate.MaxTokens, 256, 8192);
         int maxTokens = Math.Max(configured, Math.Min(4096, text.Length * 2 + 256));
@@ -222,19 +220,19 @@ public sealed class TranslationService : IDisposable
     }
 
     private async Task<string> TranslateMimoAsync(string text, IReadOnlyList<string>? context,
-        bool subtitle, CancellationToken ct)
+        bool subtitle, string target, CancellationToken ct)
     {
-        string system = subtitle ? SubtitlePrompt : TextPrompt;
+        string system = BuildSystemPrompt(subtitle, target);
         string user = BuildUserContent(text, context);
         return await _mimo.ChatAsync(system, user, ct).ConfigureAwait(false);
     }
 
     private static object BuildPayload(string model, string text, IReadOnlyList<string>? context,
-        bool subtitle, bool includeThinking)
+        bool subtitle, string target, bool includeThinking)
     {
         var messages = new object[]
         {
-            new { role = "system", content = subtitle ? SubtitlePrompt : TextPrompt },
+            new { role = "system", content = BuildSystemPrompt(subtitle, target) },
             new { role = "user", content = BuildUserContent(text, context) }
         };
         var payload = new Dictionary<string, object?>
@@ -270,18 +268,16 @@ public sealed class TranslationService : IDisposable
         return prompt + text;
     }
 
-    private static string LanguageName(string? code) => (code ?? "zh").Trim().ToLowerInvariant() switch
+    private static string BuildSystemPrompt(bool subtitle, string target)
     {
-        "zh" or "zh-cn" or "zh_hans" => "简体中文",
-        "en" => "英语",
-        "ja" => "日语",
-        "ko" => "韩语",
-        "fr" => "法语",
-        "de" => "德语",
-        "es" => "西班牙语",
-        "ru" => "俄语",
-        _ => code ?? "简体中文"
-    };
+        if (subtitle) return SubtitlePrompt;
+        string name = TranslationLanguages.PromptName(target);
+        return
+            $"你是专业翻译。把用户给出的文本翻译成{name}。\n" +
+            "源文本可能是中文、日语、英语或其他语言，请自动判断语言并直接翻译。\n" +
+            $"只输出{name}译文，不加解释、原文、引号或前后缀。保留原文语气、情绪、时态、否定和疑问，保留段落与换行。\n" +
+            $"如果输入只是一个单词或短词组：第一行给出{name}释义；第二行给出读音或简短用法。";
+    }
 
     private static string StripThinking(string content)
     {
