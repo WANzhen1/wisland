@@ -327,13 +327,15 @@ public sealed partial class IslandRenderer
             else if (i == _hoverNav)
             {
                 using var hover = new SKPaint { Color = _theme.Hover(alpha * 0.8f), IsAntialias = true };
-                canvas.DrawRoundRect(r, r.Height / 2, r.Height / 2, hover);
+                canvas.DrawCircle(r.MidX, r.MidY, NavSlot / 2f, hover);
             }
             var color = active ? _theme.PillText(alpha) : _theme.Text(alpha * (i == _hoverNav ? 0.92f : 0.58f));
-            TextUtil.Draw(canvas, _navIcons[i], r.Left + 17, r.MidY + 5.2f, 15f, color, Fonts.Icon, SKTextAlign.Center);
+            LucideIcons.DrawCentered(canvas, _navIcons[i], r.Left + NavSlot / 2f, r.MidY,
+                NavIconSize, color, 1.9f);
             if (active)
             {
-                TextUtil.Draw(canvas, _navLabels[i], r.Left + 34 - 4, r.MidY + 4.4f, 12.5f, color, Fonts.UiSemi);
+                TextUtil.Draw(canvas, _navLabels[i], r.Left + NavSlot + NavLabelGap,
+                    r.MidY + 4.4f, 12.5f, color, Fonts.UiSemi);
             }
             if (i == 1 && _notificationState.TotalCount > 0)
             {
@@ -342,15 +344,15 @@ public sealed partial class IslandRenderer
             }
         }
 
-        var gear = new SKRect(contentR - 34, navY + 2, contentR, navY + NavH - 2);
+        var gear = new SKRect(contentR - NavSlot, navY + 2, contentR, navY + NavH - 2);
         bool gearHover = gear.Contains(_mouseX, _mouseY);
         if (gearHover)
         {
             using var hover = new SKPaint { Color = _theme.Hover(alpha), IsAntialias = true };
-            canvas.DrawRoundRect(gear, gear.Height / 2, gear.Height / 2, hover);
+            canvas.DrawCircle(gear.MidX, gear.MidY, NavSlot / 2f, hover);
         }
-        TextUtil.Draw(canvas, "\uE713", gear.MidX, gear.MidY + 5, 14f,
-            _theme.Text(alpha * 0.8f), Fonts.Icon, SKTextAlign.Center);
+        LucideIcons.DrawCentered(canvas, LucideIcons.Settings, gear.MidX, gear.MidY,
+            NavIconSize, _theme.Text(alpha * 0.8f), 1.9f);
     }
 
     private void DrawHome(SKCanvas canvas, float contentL, float contentR, float y, float alpha)

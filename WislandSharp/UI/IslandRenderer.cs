@@ -12,6 +12,10 @@ public sealed partial class IslandRenderer
     private const float ExpW = 640f;
     private const float Pad = 12f;
     private const float NavH = 36f;
+    private const float NavSlot = 32f;
+    private const float NavIconSize = 16.5f;
+    private const float NavLabelGap = 10f;
+    private const float NavLabelPad = 14f;
     private const float PageGap = 8f;
     private const float Fillet = 13f;
     private const float TopShoulder = 12f;
@@ -117,7 +121,9 @@ public sealed partial class IslandRenderer
     private readonly Dictionary<string, SKBitmap?> _iconCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly string[] _navIcons =
     {
-        "\uE80F", "\uE8BD", "\uEAFC", "\uE706", "\uE9E9", "\uE77F", "\uE8C1", "\uE720"
+        LucideIcons.Home, LucideIcons.MessageCircleMore, LucideIcons.TrendingUp,
+        LucideIcons.Sun, LucideIcons.SlidersHorizontal, LucideIcons.Clipboard,
+        LucideIcons.Languages, LucideIcons.Mic
     };
     private readonly string[] _navLabels =
     {
@@ -1300,7 +1306,9 @@ public sealed partial class IslandRenderer
         float lastCenter = contentR - 112f;
         float[] widths = new float[_navIcons.Length];
         for (int i = 0; i < widths.Length; i++)
-            widths[i] = i == _navIndex ? 34f + TextUtil.Measure(_navLabels[i], 12.5f, Fonts.UiSemi) + 46f : 34f;
+            widths[i] = i == _navIndex
+                ? NavSlot + NavLabelGap + TextUtil.Measure(_navLabels[i], 12.5f, Fonts.UiSemi) + NavLabelPad
+                : NavSlot;
         float sum = widths.Sum();
         float gap = Math.Max(10f, (lastCenter - firstCenter - sum) / (_navIcons.Length - 1));
         float x = firstCenter - widths[0] / 2f;
@@ -1311,7 +1319,8 @@ public sealed partial class IslandRenderer
             _navHits[i].Label = _navLabels[i];
             x += widths[i] + gap;
         }
-        _pageHits.Add((IslandHit.Settings, new SKRect(contentR - 34, navY + 2, contentR, navY + NavH - 2), 0));
+        _pageHits.Add((IslandHit.Settings,
+            new SKRect(contentR - NavSlot, navY + 2, contentR, navY + NavH - 2), 0));
 
         switch (_navIndex)
         {
