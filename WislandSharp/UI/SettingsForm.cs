@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Windows.Forms;
 using WislandSharp.Core;
+using WislandSharp.Services;
 
 namespace WislandSharp.UI;
 
@@ -38,9 +39,13 @@ public sealed class SettingsForm : Form
     private readonly CheckBox _mediaLyrics = new();
     private readonly NumericUpDown _clipboardMax = new();
     private readonly NumericUpDown _stockInterval = new();
-    private readonly TextBox _city = new();
+    private readonly ComboBox _city = new();
     private readonly TextBox _lat = new();
     private readonly TextBox _lon = new();
+    private readonly Label _cityHint = new();
+    private readonly System.Windows.Forms.Timer _citySearchTimer = new() { Interval = 350 };
+    private CancellationTokenSource? _citySearchCts;
+    private bool _suppressCitySearch;
     private readonly NumericUpDown _weatherInterval = new();
     private readonly DataGridView _launchers = new();
 
@@ -202,6 +207,14 @@ public sealed class SettingsForm : Form
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (result != DialogResult.Yes) e.Cancel = true;
         };
+        FormClosed += (_, _) =>
+        {
+            _citySearchTimer.Stop();
+            _citySearchTimer.Dispose();
+            _citySearchCts?.Cancel();
+            _citySearchCts?.Dispose();
+            _citySearchCts = null;
+        };
 
         LoadValuesFrom(_config);
     }
@@ -244,9 +257,23 @@ public sealed class SettingsForm : Form
         ConfigureNumber(_clipboardMax, 1, 30, 1);
         ConfigureNumber(_stockInterval, 5, 120, 5);
         ConfigureNumber(_weatherInterval, 1, 180, 5);
+        _city.DropDownStyle = ComboBoxStyle.DropDown;
+        _city.AutoCompleteMode = AutoCompleteMode.None;
+        _city.AutoCompleteSource = AutoCompleteSource.None;
+        _city.IntegralHeight = false;
+        _city.MaxDropDownItems = 8;
+        _city.DropDownWidth = 380;
+        _city.TextUpdate += (_, _) => OnCityTextEdited();
+        _city.SelectionChangeCommitted += (_, _) => OnCitySelected();
+        _citySearchTimer.Tick += async (_, _) => await SearchCitiesAsync();
         StyleInput(_city);
         StyleInput(_lat);
         StyleInput(_lon);
+        _cityHint.Dock = DockStyle.Fill;
+        _cityHint.TextAlign = ContentAlignment.MiddleLeft;
+        _cityHint.ForeColor = Muted;
+        _cityHint.AutoEllipsis = true;
+        _cityHint.Font = new Font("Microsoft YaHei UI", 8.5f);
 
         var appearance = Group("外观与行为");
         var a = Grid(12);
@@ -282,11 +309,12 @@ public sealed class SettingsForm : Form
         AddGroup(_commonFlow, content);
 
         var weather = Group("天气");
-        var w = Grid(4);
-        AddRow(w, 0, "城市", _city);
-        AddRow(w, 1, "纬度（可选）", _lat);
-        AddRow(w, 2, "经度（可选）", _lon);
-        AddRow(w, 3, "刷新间隔（分钟）", _weatherInterval);
+        var w = Grid(5);
+        AddRow(w, 0, "城市搜索", _city);
+        w.Controls.Add(_cityHint, 1, 1);
+        AddRow(w, 2, "纬度（可选）", _lat);
+        AddRow(w, 3, "经度（可选）", _lon);
+        AddRow(w, 4, "刷新间隔（分钟）", _weatherInterval);
         weather.Controls.Add(w);
         AddGroup(_commonFlow, weather);
 
@@ -580,6 +608,125 @@ public sealed class SettingsForm : Form
         AddGroup(flow, box);
     }
 
+    private void OnCityTextEdited()
+    {
+        if (_suppressCitySearch) return;
+        _lat.Text = "";
+        _lon.Text = "";
+        _city.Items.Clear();
+        _citySearchTimer.Stop();
+        var previous = _citySearchCts;
+        _citySearchCts = null;
+        previous?.Cancel();
+        previous?.Dispose();
+
+        string query = _city.Text.Trim();
+        if (query.Length == 0)
+        {
+            _cityHint.Text = "输入城市名后选择候选；国外城市建议输入英文名，也可直接保存自动解析。";
+            return;
+        }
+        _cityHint.Text = "正在等待输入…";
+        _citySearchTimer.Start();
+    }
+
+    private void OnCitySelected()
+    {
+        if (_suppressCitySearch || _city.SelectedItem is not CitySearchResult result) return;
+        _suppressCitySearch = true;
+        try
+        {
+            _lat.Text = result.Latitude.ToString("0.####", CultureInfo.InvariantCulture);
+            _lon.Text = result.Longitude.ToString("0.####", CultureInfo.InvariantCulture);
+            _cityHint.Text = $"已选择：{result.DisplayName}（{result.Latitude:F2}, {result.Longitude:F2}）";
+            _city.DroppedDown = false;
+        }
+        finally
+        {
+            _suppressCitySearch = false;
+        }
+        if (IsHandleCreated)
+            BeginInvoke((Action)(() => ApplySelectedCityText(result.Name)));
+        else
+            ApplySelectedCityText(result.Name);
+    }
+
+    private void ApplySelectedCityText(string name)
+    {
+        _suppressCitySearch = true;
+        try
+        {
+            _city.BeginUpdate();
+            _city.Items.Clear();
+            _city.Text = name;
+            _city.SelectionStart = _city.Text.Length;
+            _city.EndUpdate();
+        }
+        finally
+        {
+            _suppressCitySearch = false;
+        }
+    }
+
+    private async Task SearchCitiesAsync()
+    {
+        _citySearchTimer.Stop();
+        string query = _city.Text.Trim();
+        if (query.Length == 0 || IsDisposed) return;
+
+        var previous = _citySearchCts;
+        _citySearchCts = null;
+        previous?.Cancel();
+        previous?.Dispose();
+        var cts = new CancellationTokenSource();
+        _citySearchCts = cts;
+        CancellationToken token = cts.Token;
+        _cityHint.Text = "正在搜索城市…";
+        try
+        {
+            IReadOnlyList<CitySearchResult> results =
+                await GeocodingService.SearchAsync(query, 8, token);
+            if (token.IsCancellationRequested || IsDisposed) return;
+            _suppressCitySearch = true;
+            try
+            {
+                _city.Items.Clear();
+                foreach (CitySearchResult result in results) _city.Items.Add(result);
+                _city.Text = query;
+                _city.SelectionStart = _city.Text.Length;
+            }
+            finally
+            {
+                _suppressCitySearch = false;
+            }
+            if (results.Count == 0)
+            {
+                _cityHint.Text = "未找到候选，可直接保存并由天气服务自动解析";
+                return;
+            }
+            _cityHint.Text = $"找到 {results.Count} 个候选，点击选择或直接保存自动解析";
+            if (_city.Focused) _city.DroppedDown = true;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested)
+                _cityHint.Text = string.IsNullOrWhiteSpace(ex.Message)
+                    ? "城市搜索失败，请检查网络或代理"
+                    : ex.Message;
+        }
+        finally
+        {
+            if (ReferenceEquals(_citySearchCts, cts))
+            {
+                _citySearchCts = null;
+                cts.Dispose();
+            }
+        }
+    }
+
     private void LoadValuesFrom(WislandConfig source)
     {
         SelectKey(_theme, source.Island.Theme);
@@ -597,9 +744,19 @@ public sealed class SettingsForm : Form
         _mediaLyrics.Checked = source.Media.Lyrics;
         _clipboardMax.Value = Clamp(source.Clipboard.MaxItems, _clipboardMax.Minimum, _clipboardMax.Maximum);
         _stockInterval.Value = Clamp(source.Stocks.IntervalSeconds, _stockInterval.Minimum, _stockInterval.Maximum);
-        _city.Text = source.Weather.City;
-        _lat.Text = source.Weather.Latitude?.ToString("0.####", CultureInfo.InvariantCulture) ?? "";
-        _lon.Text = source.Weather.Longitude?.ToString("0.####", CultureInfo.InvariantCulture) ?? "";
+        _suppressCitySearch = true;
+        try
+        {
+            _city.Items.Clear();
+            _city.Text = source.Weather.City;
+            _lat.Text = source.Weather.Latitude?.ToString("0.####", CultureInfo.InvariantCulture) ?? "";
+            _lon.Text = source.Weather.Longitude?.ToString("0.####", CultureInfo.InvariantCulture) ?? "";
+            _cityHint.Text = "输入城市名后选择候选；国外城市建议输入英文名，也可直接保存自动解析。";
+        }
+        finally
+        {
+            _suppressCitySearch = false;
+        }
         _weatherInterval.Value = Clamp(source.Weather.IntervalMinutes, _weatherInterval.Minimum, _weatherInterval.Maximum);
         _notifyEnabled.Checked = source.Notify.Enabled;
         _notifyPreview.Checked = source.Notify.ShowPreview;

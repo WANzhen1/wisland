@@ -199,38 +199,28 @@ public sealed class WeatherService : IDisposable
     private async Task GeocodeAsync()
     {
         string original = _city;
-        Exception? lastError = null;
-        foreach (string city in CityQueries(original))
+        IReadOnlyList<CitySearchResult> results;
+        try
         {
-            try
-            {
-                string url = "https://geocoding-api.open-meteo.com/v1/search?count=1&language=zh&format=json&name=" +
-                             Uri.EscapeDataString(city);
-                using JsonDocument doc = JsonDocument.Parse(await GetStringAsync(url));
-                if (!doc.RootElement.TryGetProperty("results", out JsonElement results) ||
-                    results.ValueKind != JsonValueKind.Array || results.GetArrayLength() == 0)
-                    continue;
-
-                JsonElement first = results[0];
-                _lat = first.GetProperty("latitude").GetDouble();
-                _lon = first.GetProperty("longitude").GetDouble();
-                if (first.TryGetProperty("name", out JsonElement name))
-                    _city = name.GetString() ?? _city;
-                _coordsResolved = true;
-                return;
-            }
-            catch (OperationCanceledException) when (_cts.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                lastError = ex;
-            }
+            results = await GeocodingService.SearchAsync(original, 1, _cts.Token);
         }
-
-        if (lastError != null)
-            throw new InvalidOperationException("天气服务连接失败，请检查网络或系统代理", lastError);
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException("天气服务连接失败，请检查网络或系统代理", ex);
+        }
+        if (results.Count > 0)
+        {
+            CitySearchResult first = results[0];
+            _lat = first.Latitude;
+            _lon = first.Longitude;
+            _city = first.Name;
+            _coordsResolved = true;
+            return;
+        }
         throw new InvalidOperationException(
             $"未找到城市「{original}」，请尝试填写更简短的城市名");
     }
@@ -256,39 +246,6 @@ public sealed class WeatherService : IDisposable
             }
         }
         throw lastError ?? new HttpRequestException("天气服务连接失败");
-    }
-
-    private static IReadOnlyList<string> CityQueries(string raw)
-    {
-        string city = (raw ?? "").Trim();
-        var output = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        void Add(string value)
-        {
-            value = value.Trim();
-            if (value.Length > 0 && seen.Add(value)) output.Add(value);
-        }
-
-        Add(city);
-        string compact = city.Replace(" ", "", StringComparison.Ordinal);
-        Add(compact);
-        string[] suffixes =
-        {
-            "特别行政区", "维吾尔自治区", "回族自治区", "壮族自治区",
-            "自治区", "省", "市"
-        };
-        foreach (string suffix in suffixes)
-        {
-            if (compact.EndsWith(suffix, StringComparison.Ordinal) &&
-                compact.Length > suffix.Length)
-            {
-                Add(compact[..^suffix.Length]);
-                break;
-            }
-        }
-        if (compact is "香港特别行政区" or "香港") Add("Hong Kong");
-        if (compact is "澳门特别行政区" or "澳门") Add("Macau");
-        return output;
     }
 
     private static string FriendlyWeatherError(Exception ex)
