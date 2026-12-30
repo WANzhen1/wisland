@@ -95,10 +95,19 @@ public sealed class LauncherItem
 public sealed class TranslateOptions
 {
     [JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
+    [JsonPropertyName("provider")] public string Provider { get; set; } = "DeepSeek";
     [JsonPropertyName("api_key")] public string ApiKey { get; set; } = "";
     [JsonPropertyName("base_url")] public string BaseUrl { get; set; } = "https://api.deepseek.com";
     [JsonPropertyName("model")] public string Model { get; set; } = "deepseek-chat";
-    [JsonPropertyName("fallback_to_mimo")] public bool FallbackToMimo { get; set; } = true;
+    [JsonPropertyName("fallback_to_ai")] public bool FallbackToAi { get; set; } = true;
+
+    [JsonPropertyName("fallback_to_mimo")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyFallbackToMimo { get; set; }
+
+    [JsonIgnore]
+    public string ProviderLabel =>
+        string.IsNullOrWhiteSpace(Provider) ? "备用翻译" : Provider.Trim();
 }
 
 public sealed class IndexTranslateOptions
@@ -110,15 +119,22 @@ public sealed class IndexTranslateOptions
     [JsonPropertyName("max_tokens")] public int MaxTokens { get; set; } = 1024;
 }
 
-public sealed class MimoOptions
+public sealed class AiOptions
 {
+    [JsonPropertyName("provider")] public string Provider { get; set; } = "MiMo";
     [JsonPropertyName("api_key")] public string ApiKey { get; set; } = "";
     [JsonPropertyName("base_url")] public string BaseUrl { get; set; } = "https://api.xiaomimimo.com/v1";
     [JsonPropertyName("asr_model")] public string AsrModel { get; set; } = "mimo-v2.5-asr";
+    [JsonPropertyName("asr_protocol")] public string AsrProtocol { get; set; } = "chat_audio";
     [JsonPropertyName("tts_model")] public string TtsModel { get; set; } = "mimo-v2.5-tts";
+    [JsonPropertyName("tts_protocol")] public string TtsProtocol { get; set; } = "chat_audio";
     [JsonPropertyName("chat_model")] public string ChatModel { get; set; } = "mimo-v2.6-flash";
     [JsonPropertyName("voice")] public string Voice { get; set; } = "冰糖";
     [JsonPropertyName("asr_language")] public string AsrLanguage { get; set; } = "auto";
+
+    [JsonIgnore]
+    public string ProviderLabel =>
+        string.IsNullOrWhiteSpace(Provider) ? "AI 服务" : Provider.Trim();
 }
 
 public sealed class LiveOptions
@@ -145,7 +161,10 @@ public sealed class WislandConfig
     [JsonPropertyName("notify")] public NotifyOptions Notify { get; set; } = new();
     [JsonPropertyName("translate")] public TranslateOptions Translate { get; set; } = new();
     [JsonPropertyName("index_translate")] public IndexTranslateOptions IndexTranslate { get; set; } = new();
-    [JsonPropertyName("mimo")] public MimoOptions Mimo { get; set; } = new();
+    [JsonPropertyName("ai")] public AiOptions Ai { get; set; } = new();
+    [JsonPropertyName("mimo")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AiOptions? LegacyMimo { get; set; }
     [JsonPropertyName("live")] public LiveOptions Live { get; set; } = new();
     [JsonPropertyName("launcher")] public List<LauncherItem> Launcher { get; set; } = new()
     {
@@ -171,9 +190,35 @@ public sealed class WislandConfig
         {
             if (File.Exists(path))
             {
-                var loaded = JsonSerializer.Deserialize<WislandConfig>(File.ReadAllText(path), JsonOptions);
+                string raw = File.ReadAllText(path);
+                bool hasAi = false, hasLegacyMimo = false;
+                bool hasFallbackToAi = false, hasLegacyFallback = false;
+                try
+                {
+                    using var doc = JsonDocument.Parse(raw);
+                    hasAi = HasObject(doc.RootElement, "ai");
+                    hasLegacyMimo = HasObject(doc.RootElement, "mimo");
+                    if (doc.RootElement.TryGetProperty("translate", out var translate) &&
+                        translate.ValueKind == JsonValueKind.Object)
+                    {
+                        hasFallbackToAi = translate.TryGetProperty("fallback_to_ai", out _);
+                        hasLegacyFallback = translate.TryGetProperty("fallback_to_mimo", out _);
+                    }
+                }
+                catch
+                {
+                }
+
+                var loaded = JsonSerializer.Deserialize<WislandConfig>(raw, JsonOptions);
                 if (loaded != null)
                 {
+                    if (!hasAi && hasLegacyMimo && loaded.LegacyMimo != null)
+                        loaded.Ai = loaded.LegacyMimo;
+                    if (!hasFallbackToAi && hasLegacyFallback &&
+                        loaded.Translate.LegacyFallbackToMimo.HasValue)
+                        loaded.Translate.FallbackToAi = loaded.Translate.LegacyFallbackToMimo.Value;
+                    loaded.LegacyMimo = null;
+                    loaded.Translate.LegacyFallbackToMimo = null;
                     loaded.FilePath = path;
                     cfg = loaded;
                 }
@@ -190,6 +235,10 @@ public sealed class WislandConfig
         }
         return cfg;
     }
+
+    private static bool HasObject(JsonElement root, string name)
+        => root.TryGetProperty(name, out var value) &&
+           value.ValueKind is JsonValueKind.Object or JsonValueKind.Null;
 
     public void Save()
     {
@@ -211,7 +260,8 @@ public sealed class WislandConfig
         Notify = next.Notify;
         Translate = next.Translate;
         IndexTranslate = next.IndexTranslate;
-        Mimo = next.Mimo;
+        Ai = next.Ai;
+        LegacyMimo = null;
         Live = next.Live;
         Launcher = next.Launcher;
     }

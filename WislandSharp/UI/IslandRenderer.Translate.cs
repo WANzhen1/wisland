@@ -184,7 +184,9 @@ public sealed partial class IslandRenderer
             !string.IsNullOrWhiteSpace(_subtitleState.Error) ? _subtitleState.Error :
             _subtitleState.Status;
         if (string.IsNullOrWhiteSpace(status))
-            status = _subtitles.HasKey ? "中/英识别 · 自动翻译" : "未配置 MiMo API Key";
+            status = _subtitles.HasKey
+                ? "STT 已就绪 · 自动翻译"
+                : $"未配置 {_subtitles.ProviderName} API Key";
         SKColor statusColor = !string.IsNullOrWhiteSpace(_subtitleState.Error)
             ? new SKColor(255, 100, 100, (byte)(255 * alpha))
             : _theme.Text3(alpha);
@@ -207,7 +209,7 @@ public sealed partial class IslandRenderer
         {
             TextUtil.Draw(canvas, _subtitles.HasKey
                     ? "播放视频或音频后点「开始聆听」"
-                    : "请先在设置 → 翻译字幕中填写 MiMo API Key",
+                    : _subtitles.MissingKeyHint,
                 current.Left + 16, current.Top + 58, 12f,
                 _theme.Text2(alpha), Fonts.Ui);
         }

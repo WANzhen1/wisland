@@ -26,17 +26,17 @@ public sealed class TranslationService : IDisposable
 
     private readonly object _lock = new();
     private readonly WislandConfig _config;
-    private readonly MimoApiClient _mimo;
+    private readonly AiApiClient _ai;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(110) };
     private readonly SemaphoreSlim _gate = new(1, 1);
     private TranslationSnapshot _snapshot = new();
     private long _version;
     private bool _disposed;
 
-    public TranslationService(WislandConfig config, MimoApiClient mimo)
+    public TranslationService(WislandConfig config, AiApiClient ai)
     {
         _config = config;
-        _mimo = mimo;
+        _ai = ai;
     }
 
     public event Action<TranslationSnapshot>? Changed;
@@ -48,7 +48,7 @@ public sealed class TranslationService : IDisposable
 
     public bool CanTranslate =>
         _config.Translate.Enabled &&
-        (_config.IndexTranslate.Enabled || HasLegacyProvider);
+        (_config.IndexTranslate.Enabled || HasFallbackProvider);
 
     public async Task<string?> TranslateTextAsync(string text, CancellationToken ct = default)
     {
@@ -66,16 +66,16 @@ public sealed class TranslationService : IDisposable
 
         try
         {
-            string result = await TranslateCoreAsync(text, null, false, ct).ConfigureAwait(false);
+            var result = await TranslateCoreAsync(text, null, false, ct).ConfigureAwait(false);
             Publish(new TranslationSnapshot
             {
                 Version = Interlocked.Increment(ref _version),
                 Source = text,
-                Result = result,
+                Result = result.Result,
                 Status = "翻译完成",
-                Provider = ProviderName
+                Provider = result.Provider
             });
-            return result;
+            return result.Result;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -94,7 +94,7 @@ public sealed class TranslationService : IDisposable
     {
         text = (text ?? "").Trim();
         if (text.Length == 0) return null;
-        return await TranslateCoreAsync(text, context, true, ct).ConfigureAwait(false);
+        return (await TranslateCoreAsync(text, context, true, ct).ConfigureAwait(false)).Result;
     }
 
     public async Task SpeakAsync(string text, CancellationToken ct = default)
@@ -102,7 +102,7 @@ public sealed class TranslationService : IDisposable
         text = (text ?? "").Trim();
         if (text.Length == 0) return;
         text = text[..Math.Min(text.Length, 1200)];
-        byte[] wav = await _mimo.SynthesizeAsync(text, ct).ConfigureAwait(false);
+        byte[] wav = await _ai.SynthesizeAsync(text, ct).ConfigureAwait(false);
         await Task.Run(() =>
         {
             using var stream = new MemoryStream(wav, writable: false);
@@ -120,7 +120,8 @@ public sealed class TranslationService : IDisposable
         });
     }
 
-    private async Task<string> TranslateCoreAsync(string text, IReadOnlyList<string>? context,
+    private async Task<(string Result, string Provider)> TranslateCoreAsync(
+        string text, IReadOnlyList<string>? context,
         bool subtitle, CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
@@ -133,25 +134,42 @@ public sealed class TranslationService : IDisposable
             {
                 try
                 {
-                    return await TranslateIndexAsync(text, context, subtitle, target, ct)
+                    string value = await TranslateIndexAsync(text, context, subtitle, target, ct)
                         .ConfigureAwait(false);
+                    return (value, "Index-Translate");
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     throw;
                 }
-                catch (Exception) when (HasLegacyProvider)
+                catch (Exception) when (HasFallbackProvider)
                 {
-                    // Index-Translate 临时不可用时，才回落到用户配置的旧翻译源。
+                    // Index-Translate 临时不可用时，才回落到用户配置的备用翻译服务。
                 }
             }
             if (!string.IsNullOrWhiteSpace(_config.Translate.ApiKey))
-                return await TranslateDeepSeekAsync(text, context, subtitle, target, ct)
+            {
+                try
+                {
+                    string value = await TranslateBackupAsync(text, context, subtitle, target, ct)
+                        .ConfigureAwait(false);
+                    return (value, _config.Translate.ProviderLabel);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception) when (_config.Translate.FallbackToAi && _ai.HasKey)
+                {
+                }
+            }
+            if (_config.Translate.FallbackToAi && _ai.HasKey)
+            {
+                string value = await TranslateAiAsync(text, context, subtitle, target, ct)
                     .ConfigureAwait(false);
-            if (_config.Translate.FallbackToMimo && _mimo.HasKey)
-                return await TranslateMimoAsync(text, context, subtitle, target, ct)
-                    .ConfigureAwait(false);
-            throw new TranslationException("Index-Translate 已关闭，且未配置备用翻译 Key");
+                return (value, _ai.ProviderName);
+            }
+            throw new TranslationException("没有可用的翻译服务，请检查设置中的翻译配置");
         }
         finally
         {
@@ -159,15 +177,14 @@ public sealed class TranslationService : IDisposable
         }
     }
 
-    private async Task<string> TranslateDeepSeekAsync(string text, IReadOnlyList<string>? context,
+    private async Task<string> TranslateBackupAsync(string text, IReadOnlyList<string>? context,
         bool subtitle, string target, CancellationToken ct)
     {
-        string baseUrl = string.IsNullOrWhiteSpace(_config.Translate.BaseUrl)
-            ? "https://api.deepseek.com"
-            : _config.Translate.BaseUrl.TrimEnd('/');
-        string model = string.IsNullOrWhiteSpace(_config.Translate.Model)
-            ? "deepseek-chat"
-            : _config.Translate.Model;
+        string provider = _config.Translate.ProviderLabel;
+        string baseUrl = (_config.Translate.BaseUrl ?? "").Trim().TrimEnd('/');
+        string model = (_config.Translate.Model ?? "").Trim();
+        if (baseUrl.Length == 0 || model.Length == 0)
+            throw new TranslationException($"未配置 {provider} Base URL 或模型");
         var payload = BuildPayload(model, text, context, subtitle, target, false);
         using var request = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/chat/completions");
         request.Headers.Authorization =
@@ -177,9 +194,9 @@ public sealed class TranslationService : IDisposable
         using HttpResponseMessage response = await _http.SendAsync(request, ct).ConfigureAwait(false);
         string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
-            throw BuildHttpError(response.StatusCode, body, "翻译");
+            throw BuildHttpError(response.StatusCode, body, provider);
         using var doc = JsonDocument.Parse(body);
-        return ReadContent(doc.RootElement, "翻译");
+        return ReadContent(doc.RootElement, provider);
     }
 
     private async Task<string> TranslateIndexAsync(string text, IReadOnlyList<string>? context,
@@ -219,12 +236,12 @@ public sealed class TranslationService : IDisposable
         return StripThinking(ReadContent(doc.RootElement, "Index-Translate"));
     }
 
-    private async Task<string> TranslateMimoAsync(string text, IReadOnlyList<string>? context,
+    private async Task<string> TranslateAiAsync(string text, IReadOnlyList<string>? context,
         bool subtitle, string target, CancellationToken ct)
     {
         string system = BuildSystemPrompt(subtitle, target);
         string user = BuildUserContent(text, context);
-        return await _mimo.ChatAsync(system, user, ct).ConfigureAwait(false);
+        return await _ai.ChatAsync(system, user, ct).ConfigureAwait(false);
     }
 
     private static object BuildPayload(string model, string text, IReadOnlyList<string>? context,
@@ -301,7 +318,7 @@ public sealed class TranslationService : IDisposable
     private string Friendly(Exception ex) => ex switch
     {
         TranslationException => ex.Message,
-        MimoApiException => ex.Message,
+        AiApiException => ex.Message,
         TaskCanceledException => "翻译超时",
         HttpRequestException => "无法连接翻译服务",
         _ => string.IsNullOrWhiteSpace(ex.Message) ? "翻译失败" : ex.Message[..Math.Min(160, ex.Message.Length)]
@@ -344,13 +361,9 @@ public sealed class TranslationService : IDisposable
         });
     }
 
-    private bool HasLegacyProvider =>
+    private bool HasFallbackProvider =>
         !string.IsNullOrWhiteSpace(_config.Translate.ApiKey) ||
-        (_config.Translate.FallbackToMimo && _mimo.HasKey);
-
-    private string ProviderName =>
-        _config.IndexTranslate.Enabled ? "Index-Translate" :
-        !string.IsNullOrWhiteSpace(_config.Translate.ApiKey) ? "DeepSeek" : "MiMo";
+        (_config.Translate.FallbackToAi && _ai.HasKey);
 
     private void Publish(TranslationSnapshot snapshot)
     {

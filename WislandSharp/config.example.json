@@ -59,10 +59,11 @@
   },
   "translate": {
     "enabled": true,
+    "provider": "DeepSeek",
     "api_key": "",
     "base_url": "https://api.deepseek.com",
     "model": "deepseek-chat",
-    "fallback_to_mimo": true
+    "fallback_to_ai": true
   },
   "index_translate": {
     "enabled": true,
@@ -71,11 +72,14 @@
     "target_language": "zh",
     "max_tokens": 1024
   },
-  "mimo": {
+  "ai": {
+    "provider": "MiMo",
     "api_key": "",
     "base_url": "https://api.xiaomimimo.com/v1",
     "asr_model": "mimo-v2.5-asr",
+    "asr_protocol": "chat_audio",
     "tts_model": "mimo-v2.5-tts",
+    "tts_protocol": "chat_audio",
     "chat_model": "mimo-v2.6-flash",
     "voice": "冰糖",
     "asr_language": "auto"

@@ -50,6 +50,7 @@ public sealed class SettingsForm : Form
     private readonly TextBox _mailPath = new();
 
     private readonly CheckBox _translateEnabled = new();
+    private readonly TextBox _translateProvider = new();
     private readonly TextBox _translateKey = new();
     private readonly TextBox _translateBase = new();
     private readonly TextBox _translateModel = new();
@@ -60,13 +61,16 @@ public sealed class SettingsForm : Form
     private readonly TextBox _indexModel = new();
     private readonly ComboBox _indexTarget = new();
 
-    private readonly TextBox _mimoKey = new();
-    private readonly TextBox _mimoBase = new();
-    private readonly TextBox _mimoAsr = new();
-    private readonly TextBox _mimoTts = new();
-    private readonly TextBox _mimoChat = new();
-    private readonly TextBox _mimoVoice = new();
-    private readonly ComboBox _asrLanguage = new();
+    private readonly TextBox _aiProvider = new();
+    private readonly TextBox _aiKey = new();
+    private readonly TextBox _aiBase = new();
+    private readonly TextBox _aiAsr = new();
+    private readonly ComboBox _asrProtocol = new();
+    private readonly TextBox _aiTts = new();
+    private readonly ComboBox _ttsProtocol = new();
+    private readonly TextBox _aiChat = new();
+    private readonly TextBox _aiVoice = new();
+    private readonly TextBox _asrLanguage = new();
     private readonly CheckBox _showKeys = new();
 
     private readonly CheckBox _liveEnabled = new();
@@ -231,7 +235,7 @@ public sealed class SettingsForm : Form
         _excludeCapture.ForeColor = Fg;
         _mediaAutoShow.Text = "开始播放时自动切到媒体视图";
         _mediaAutoShow.ForeColor = Fg;
-        _mediaLyrics.Text = "显示网易云歌词";
+        _mediaLyrics.Text = "显示歌词（网易云 / LRCLIB）";
         _mediaLyrics.ForeColor = Fg;
 
         ConfigureNumber(_clipboardMax, 1, 30, 1);
@@ -395,30 +399,37 @@ public sealed class SettingsForm : Form
     {
         _translateEnabled.Text = "启用翻译页和翻译快捷键";
         _translateEnabled.ForeColor = Fg;
-        _translateFallback.Text = "Index-Translate 失败时，允许使用 MiMo 文本模型回退";
+        _translateFallback.Text = "Index-Translate 或备用翻译失败时，允许使用下方 AI 文本模型回退";
         _translateFallback.ForeColor = Fg;
         _showKeys.Text = "显示密钥";
         _showKeys.ForeColor = Fg;
         _showKeys.CheckedChanged += (_, _) => SetSecretVisibility(_showKeys.Checked);
 
         _translateKey.UseSystemPasswordChar = true;
-        _mimoKey.UseSystemPasswordChar = true;
+        _aiKey.UseSystemPasswordChar = true;
+        StyleInput(_translateProvider);
         StyleInput(_translateKey);
         StyleInput(_translateBase);
         StyleInput(_translateModel);
-        StyleInput(_mimoKey);
-        StyleInput(_mimoBase);
-        StyleInput(_mimoAsr);
-        StyleInput(_mimoTts);
-        StyleInput(_mimoChat);
-        StyleInput(_mimoVoice);
-
-        _asrLanguage.DropDownStyle = ComboBoxStyle.DropDownList;
-        AddCombo(_asrLanguage,
-            ("auto", "自动检测（中 / 英）"),
-            ("zh", "中文"),
-            ("en", "English"));
+        StyleInput(_aiProvider);
+        StyleInput(_aiKey);
+        StyleInput(_aiBase);
+        StyleInput(_aiAsr);
+        StyleInput(_aiTts);
+        StyleInput(_aiChat);
+        StyleInput(_aiVoice);
         StyleInput(_asrLanguage);
+
+        _asrProtocol.DropDownStyle = ComboBoxStyle.DropDownList;
+        AddCombo(_asrProtocol,
+            ("chat_audio", "Chat Audio（兼容 chat/completions 音频协议）"),
+            ("transcriptions", "Transcriptions（/audio/transcriptions，OpenAI 兼容）"));
+        StyleInput(_asrProtocol);
+        _ttsProtocol.DropDownStyle = ComboBoxStyle.DropDownList;
+        AddCombo(_ttsProtocol,
+            ("chat_audio", "Chat Audio（兼容 chat/completions 音频协议）"),
+            ("speech", "Speech（/audio/speech，OpenAI 兼容）"));
+        StyleInput(_ttsProtocol);
 
         _indexEnabled.Text = "优先使用 B 站 Index-Translate（免费，无需 API Key）";
         _indexEnabled.ForeColor = Fg;
@@ -437,7 +448,7 @@ public sealed class SettingsForm : Form
         AddRow(ig, 3, "目标语言", _indexTarget);
         ig.Controls.Add(new Label
         {
-            Text = "免费公共接口，自动识别源语言；失败时才会尝试下面的备用 DeepSeek / MiMo。",
+            Text = "免费公共接口，自动识别源语言；失败时才尝试下面的备用翻译或 AI 文本模型。",
             AutoSize = true,
             ForeColor = Muted,
             Padding = new Padding(0, 2, 0, 6)
@@ -445,28 +456,32 @@ public sealed class SettingsForm : Form
         index.Controls.Add(ig);
         AddGroup(flow, index);
 
-        var translate = Group("备用翻译（DeepSeek / MiMo）");
-        var tg = Grid(5);
+        var translate = Group("备用翻译（OpenAI 兼容）");
+        var tg = Grid(6);
         AddRow(tg, 0, "", _translateEnabled);
-        AddRow(tg, 1, "DeepSeek API Key（可选）", _translateKey);
-        AddRow(tg, 2, "Base URL", _translateBase);
-        AddRow(tg, 3, "模型", _translateModel);
-        AddRow(tg, 4, "", _translateFallback);
+        AddRow(tg, 1, "服务商名称", _translateProvider);
+        AddRow(tg, 2, "API Key（可选）", _translateKey);
+        AddRow(tg, 3, "Base URL", _translateBase);
+        AddRow(tg, 4, "模型", _translateModel);
+        AddRow(tg, 5, "", _translateFallback);
         translate.Controls.Add(tg);
         AddGroup(flow, translate);
 
-        var mimo = Group("小米 MiMo（语音识别 / 字幕翻译 / 朗读）");
-        var mg = Grid(8);
-        AddRow(mg, 0, "MiMo API Key", _mimoKey);
-        AddRow(mg, 1, "Base URL", _mimoBase);
-        AddRow(mg, 2, "ASR 模型", _mimoAsr);
-        AddRow(mg, 3, "TTS 模型", _mimoTts);
-        AddRow(mg, 4, "文本模型（翻译回退）", _mimoChat);
-        AddRow(mg, 5, "TTS 音色", _mimoVoice);
-        AddRow(mg, 6, "识别语言", _asrLanguage);
-        AddRow(mg, 7, "", _showKeys);
-        mimo.Controls.Add(mg);
-        AddGroup(flow, mimo);
+        var ai = Group("AI 服务（STT / TTS / 文本回退）");
+        var ag = Grid(11);
+        AddRow(ag, 0, "服务商名称", _aiProvider);
+        AddRow(ag, 1, "API Key", _aiKey);
+        AddRow(ag, 2, "Base URL", _aiBase);
+        AddRow(ag, 3, "STT / ASR 模型", _aiAsr);
+        AddRow(ag, 4, "STT 接口协议", _asrProtocol);
+        AddRow(ag, 5, "TTS 模型", _aiTts);
+        AddRow(ag, 6, "TTS 接口协议", _ttsProtocol);
+        AddRow(ag, 7, "文本模型（翻译回退）", _aiChat);
+        AddRow(ag, 8, "TTS 音色", _aiVoice);
+        AddRow(ag, 9, "识别语言", _asrLanguage);
+        AddRow(ag, 10, "", _showKeys);
+        ai.Controls.Add(ag);
+        AddGroup(flow, ai);
 
         _liveEnabled.Text = "启用实时字幕";
         _liveEnabled.ForeColor = Fg;
@@ -511,8 +526,9 @@ public sealed class SettingsForm : Form
         var note = Group("说明");
         note.Controls.Add(new Label
         {
-            Text = "MiMo ASR 当前支持中英双语和中文方言；日语等语言无法保证识别准确率。\n" +
-                   "文本翻译优先使用 B 站 Index-Translate；DeepSeek / MiMo 只在 Index 失败且已配置时回退。\n" +
+            Text = "STT / TTS 可配置为任意兼容接口：按服务商文档选择 Chat Audio 或 OpenAI 语音端点。\n" +
+                   "识别语言可填 auto、zh、en、ja、ko 等代码；模型不支持时可留空使用自动模式。\n" +
+                   "文本翻译优先使用 B 站 Index-Translate；备用翻译和 AI 文本模型只在前面失败且已配置时回退。\n" +
                    "API Key 只保存在本机 config.json，不会写入源码或发布包。",
             AutoSize = true,
             ForeColor = Muted,
@@ -587,23 +603,27 @@ public sealed class SettingsForm : Form
         _mailPath.Text = GetDictionary(source.Notify.Open, "mail");
 
         _translateEnabled.Checked = source.Translate.Enabled;
+        _translateProvider.Text = source.Translate.Provider;
         _translateKey.Text = source.Translate.ApiKey;
         _translateBase.Text = source.Translate.BaseUrl;
         _translateModel.Text = source.Translate.Model;
-        _translateFallback.Checked = source.Translate.FallbackToMimo;
+        _translateFallback.Checked = source.Translate.FallbackToAi;
 
         _indexEnabled.Checked = source.IndexTranslate.Enabled;
         _indexBase.Text = source.IndexTranslate.BaseUrl;
         _indexModel.Text = source.IndexTranslate.Model;
         SelectKey(_indexTarget, source.IndexTranslate.TargetLanguage);
 
-        _mimoKey.Text = source.Mimo.ApiKey;
-        _mimoBase.Text = source.Mimo.BaseUrl;
-        _mimoAsr.Text = source.Mimo.AsrModel;
-        _mimoTts.Text = source.Mimo.TtsModel;
-        _mimoChat.Text = source.Mimo.ChatModel;
-        _mimoVoice.Text = source.Mimo.Voice;
-        SelectKey(_asrLanguage, source.Mimo.AsrLanguage);
+        _aiProvider.Text = source.Ai.Provider;
+        _aiKey.Text = source.Ai.ApiKey;
+        _aiBase.Text = source.Ai.BaseUrl;
+        _aiAsr.Text = source.Ai.AsrModel;
+        SelectKey(_asrProtocol, source.Ai.AsrProtocol);
+        _aiTts.Text = source.Ai.TtsModel;
+        SelectKey(_ttsProtocol, source.Ai.TtsProtocol);
+        _aiChat.Text = source.Ai.ChatModel;
+        _aiVoice.Text = source.Ai.Voice;
+        _asrLanguage.Text = source.Ai.AsrLanguage;
 
         _liveEnabled.Checked = source.Live.Enabled;
         _liveTranslate.Checked = source.Live.Translate;
@@ -662,23 +682,27 @@ public sealed class SettingsForm : Form
         SetDictionary(_config.Notify.Open, "mail", _mailPath.Text.Trim());
 
         _config.Translate.Enabled = _translateEnabled.Checked;
+        _config.Translate.Provider = Fallback(_translateProvider.Text, "备用翻译");
         _config.Translate.ApiKey = _translateKey.Text.Trim();
-        _config.Translate.BaseUrl = Fallback(_translateBase.Text, "https://api.deepseek.com");
-        _config.Translate.Model = Fallback(_translateModel.Text, "deepseek-chat");
-        _config.Translate.FallbackToMimo = _translateFallback.Checked;
+        _config.Translate.BaseUrl = _translateBase.Text.Trim();
+        _config.Translate.Model = _translateModel.Text.Trim();
+        _config.Translate.FallbackToAi = _translateFallback.Checked;
 
         _config.IndexTranslate.Enabled = _indexEnabled.Checked;
         _config.IndexTranslate.BaseUrl = Fallback(_indexBase.Text, "https://index-translate.bilibili.com/v1");
         _config.IndexTranslate.Model = Fallback(_indexModel.Text, "Index-Translate-35B-A3B");
         _config.IndexTranslate.TargetLanguage = Fallback(SelectedKey(_indexTarget), "zh");
 
-        _config.Mimo.ApiKey = _mimoKey.Text.Trim();
-        _config.Mimo.BaseUrl = Fallback(_mimoBase.Text, "https://api.xiaomimimo.com/v1");
-        _config.Mimo.AsrModel = Fallback(_mimoAsr.Text, "mimo-v2.5-asr");
-        _config.Mimo.TtsModel = Fallback(_mimoTts.Text, "mimo-v2.5-tts");
-        _config.Mimo.ChatModel = Fallback(_mimoChat.Text, "mimo-v2.6-flash");
-        _config.Mimo.Voice = Fallback(_mimoVoice.Text, "冰糖");
-        _config.Mimo.AsrLanguage = Fallback(SelectedKey(_asrLanguage), "auto");
+        _config.Ai.Provider = Fallback(_aiProvider.Text, "AI 服务");
+        _config.Ai.ApiKey = _aiKey.Text.Trim();
+        _config.Ai.BaseUrl = _aiBase.Text.Trim();
+        _config.Ai.AsrModel = _aiAsr.Text.Trim();
+        _config.Ai.AsrProtocol = Fallback(SelectedKey(_asrProtocol), "chat_audio");
+        _config.Ai.TtsModel = _aiTts.Text.Trim();
+        _config.Ai.TtsProtocol = Fallback(SelectedKey(_ttsProtocol), "chat_audio");
+        _config.Ai.ChatModel = _aiChat.Text.Trim();
+        _config.Ai.Voice = _aiVoice.Text.Trim();
+        _config.Ai.AsrLanguage = Fallback(_asrLanguage.Text, "auto");
 
         _config.Live.Enabled = _liveEnabled.Checked;
         _config.Live.Translate = _liveTranslate.Checked;
@@ -960,7 +984,7 @@ public sealed class SettingsForm : Form
     private void SetSecretVisibility(bool show)
     {
         _translateKey.UseSystemPasswordChar = !show;
-        _mimoKey.UseSystemPasswordChar = !show;
+        _aiKey.UseSystemPasswordChar = !show;
     }
 
     private static string Fallback(string value, string fallback)

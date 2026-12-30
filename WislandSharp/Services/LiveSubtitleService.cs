@@ -11,7 +11,7 @@ public sealed class LiveSubtitleService : IDisposable
     private const int TargetRate = 16000;
     private readonly object _lock = new();
     private readonly WislandConfig _config;
-    private readonly MimoApiClient _mimo;
+    private readonly AiApiClient _ai;
     private readonly TranslationService _translate;
     private readonly List<SubtitleLine> _history = new();
     private CancellationTokenSource? _cts;
@@ -28,10 +28,10 @@ public sealed class LiveSubtitleService : IDisposable
     private string _sessionId = "";
     private bool _disposed;
 
-    public LiveSubtitleService(WislandConfig config, MimoApiClient mimo, TranslationService translate)
+    public LiveSubtitleService(WislandConfig config, AiApiClient ai, TranslationService translate)
     {
         _config = config;
-        _mimo = mimo;
+        _ai = ai;
         _translate = translate;
     }
 
@@ -42,7 +42,9 @@ public sealed class LiveSubtitleService : IDisposable
         get { lock (_lock) return BuildSnapshotLocked(); }
     }
 
-    public bool HasKey => _mimo.HasKey;
+    public bool HasKey => _ai.HasKey;
+    public string ProviderName => _ai.ProviderName;
+    public string MissingKeyHint => $"请在设置 → 翻译字幕中填写 {ProviderName} API Key";
 
     public void Toggle()
     {
@@ -75,12 +77,12 @@ public sealed class LiveSubtitleService : IDisposable
                 initial = BuildSnapshotLocked();
                 _version++;
             }
-            else if (!_mimo.HasKey)
+            else if (!_ai.HasKey)
             {
                 _running = false;
                 _starting = false;
-                _status = "未配置 MiMo API Key";
-                _error = "请在设置 → 翻译字幕中填写 MiMo API Key";
+                _status = $"未配置 {ProviderName} API Key";
+                _error = MissingKeyHint;
                 initial = BuildSnapshotLocked();
                 _version++;
             }
@@ -257,7 +259,7 @@ public sealed class LiveSubtitleService : IDisposable
             {
                 SetStatus("正在识别语音…", true);
                 byte[] wav = ToWav(samples);
-                string text = (await _mimo.TranscribeAsync(wav, ct).ConfigureAwait(false)).Trim();
+                string text = (await _ai.TranscribeAsync(wav, ct).ConfigureAwait(false)).Trim();
                 if (text.Length == 0) continue;
 
                 var line = new SubtitleLine
@@ -272,7 +274,7 @@ public sealed class LiveSubtitleService : IDisposable
                     if (_sessionId != sessionId || ct.IsCancellationRequested) return;
                     _source = text;
                     _translation = "";
-                    _language = _config.Mimo.AsrLanguage;
+                    _language = _config.Ai.AsrLanguage;
                     _updatedAt = Environment.TickCount64;
                     _status = _config.Live.Translate && _translate.CanTranslate ? "正在翻译字幕…" : "正在聆听…";
                     _history.Add(line);
@@ -324,7 +326,7 @@ public sealed class LiveSubtitleService : IDisposable
             {
                 return;
             }
-            catch (MimoApiException ex)
+            catch (AiApiException ex)
             {
                 SetError(ex.Message);
                 if (ex.Status == System.Net.HttpStatusCode.PaymentRequired ||

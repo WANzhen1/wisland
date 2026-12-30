@@ -37,7 +37,7 @@ internal sealed class WislandContext : ApplicationContext
     private readonly ClipboardService _clipboard;
     private readonly LyricsService _lyrics;
     private readonly NotificationService _notifications;
-    private readonly MimoApiClient _mimo;
+    private readonly AiApiClient _ai;
     private readonly TranslationService _translation;
     private readonly LiveSubtitleService _live;
     private readonly IslandRenderer _renderer;
@@ -57,9 +57,9 @@ internal sealed class WislandContext : ApplicationContext
         _clipboard = new ClipboardService(_config);
         _lyrics = new LyricsService(_config, _media);
         _notifications = new NotificationService(_config);
-        _mimo = new MimoApiClient(_config);
-        _translation = new TranslationService(_config, _mimo);
-        _live = new LiveSubtitleService(_config, _mimo, _translation);
+        _ai = new AiApiClient(_config);
+        _translation = new TranslationService(_config, _ai);
+        _live = new LiveSubtitleService(_config, _ai, _translation);
 
         IslandWindow? window = null;
         var actions = new IslandActions
@@ -235,7 +235,7 @@ internal sealed class WislandContext : ApplicationContext
         try { _trayIcon.Dispose(); } catch { }
         try { _live.Dispose(); } catch { }
         try { _translation.Dispose(); } catch { }
-        try { _mimo.Dispose(); } catch { }
+        try { _ai.Dispose(); } catch { }
         try { _clipboard.Dispose(); } catch { }
         try { _lyrics.Dispose(); } catch { }
         try { _notifications.Dispose(); } catch { }

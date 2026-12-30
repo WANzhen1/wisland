@@ -50,9 +50,9 @@ Win32 透明分层窗口 + Skia 逐帧绘制。
 - 股票：腾讯财经公开行情，自选列表来自配置。
 - 控制：系统音量、静音、音频峰值律动、亮度（支持的显示器）、WLAN/蓝牙设置入口；音量与亮度滑条支持按住拖动。
 - 剪贴板：最近 10 条文本，点击回填到剪贴板。
-- 翻译：默认使用 B 站开源的 Index-Translate 免费公共 API，自动识别源语言；翻译页提供目标语言下拉框，支持简体中文、English、日本語、Korean、Français、Deutsch、Español、Русский，切换后会自动保存配置。刘海展开到翻译页后直接在卡片内输入，`Ctrl+Enter` 翻译，不需要再打开独立翻译窗口。输入浮层内的鼠标悬停和焦点会阻止刘海误收起。支持粘贴剪贴板、复制译文和 MiMo TTS 朗读；复制/朗读会在页面内显示状态提示并伴随按钮脉冲反馈。
-- 实时字幕：WASAPI 系统回环或麦克风采集，能量 VAD 自动断句，MiMo ASR 识别，按句翻译成中文；展开页保留历史，收起态可显示两行字幕。
-- 设置面板：新增“翻译字幕”页，可配置 Index-Translate、备用 DeepSeek / MiMo、模型、音色、识别语言、音频源、断句参数和字幕停留时间；Key 使用密码框显示。
+- 翻译：默认使用 B 站开源的 Index-Translate 免费公共 API，自动识别源语言；翻译页提供目标语言下拉框，支持简体中文、English、日本語、Korean、Français、Deutsch、Español、Русский，切换后会自动保存配置。刘海展开到翻译页后直接在卡片内输入，`Ctrl+Enter` 翻译，不需要再打开独立翻译窗口。输入浮层内的鼠标悬停和焦点会阻止刘海误收起。支持粘贴剪贴板、复制译文和 AI TTS 朗读；复制/朗读会在页面内显示状态提示并伴随按钮脉冲反馈。
+- 实时字幕：WASAPI 系统回环或麦克风采集，能量 VAD 自动断句，通过可配置的 STT / ASR 服务识别，按句翻译成中文；展开页保留历史，收起态可显示两行字幕。
+- 设置面板：新增“翻译字幕”页，可配置 Index-Translate、备用翻译服务、通用 AI 服务（STT / TTS / 文本回退）、服务商名称、接口协议、模型、音色、识别语言、音频源、断句参数和字幕停留时间；Key 使用密码框显示。
 - 主题：自动 / 浅色 / 深色 / 胭脂撞色 / 晴空渐变。
 - 托盘菜单：显示隐藏、主题、编辑配置、重新加载、退出。
 - 配置编辑：内置 JSON 编辑器，保存前校验格式，保存后自动重新加载；不依赖 Windows Notepad。
@@ -67,8 +67,9 @@ Win32 透明分层窗口 + Skia 逐帧绘制。
 - 拖拽拉丝/断开/吸附到任意边、多显示器选择、全屏自动隐藏
 - Python 插件体系（wisland 原项目本身不是插件宿主）
 
-MiMo `mimo-v2.5-asr` 当前以中文、英文和中文方言识别为主，日语等语言的准确率无法保证。
-翻译文本模型可以处理日语、英语等多语言，但如果要稳定识别日语语音，需要等待模型支持或改用其他 ASR 后端。
+AI 服务使用可配置的 OpenAI 兼容接口：文本翻译走 `/chat/completions`；STT 可选 Chat Audio（`chat/completions` + `input_audio`）或 OpenAI `/audio/transcriptions`；TTS 可选 Chat Audio 或 OpenAI `/audio/speech`。
+不同模型支持的语言、音色和协议取决于服务商，请按对应文档配置。默认示例使用 MiMo，也可以替换为其他兼容模型或本地服务。
+旧版 `mimo` 与 `translate.fallback_to_mimo` 会在首次加载时自动迁移到 `ai` 与 `translate.fallback_to_ai`。
 
 ## 构建
 
@@ -121,10 +122,11 @@ bin\Release\net10.0-windows10.0.19041.0\Wisland.exe
   },
   "translate": {
     "enabled": true,
+    "provider": "DeepSeek",
     "api_key": "",
     "base_url": "https://api.deepseek.com",
     "model": "deepseek-chat",
-    "fallback_to_mimo": true
+    "fallback_to_ai": true
   },
   "index_translate": {
     "enabled": true,
@@ -133,11 +135,14 @@ bin\Release\net10.0-windows10.0.19041.0\Wisland.exe
     "target_language": "zh",
     "max_tokens": 1024
   },
-  "mimo": {
+  "ai": {
+    "provider": "MiMo",
     "api_key": "",
     "base_url": "https://api.xiaomimimo.com/v1",
     "asr_model": "mimo-v2.5-asr",
+    "asr_protocol": "chat_audio",
     "tts_model": "mimo-v2.5-tts",
+    "tts_protocol": "chat_audio",
     "chat_model": "mimo-v2.6-flash",
     "voice": "冰糖",
     "asr_language": "auto"
@@ -172,10 +177,15 @@ bin\Release\net10.0-windows10.0.19041.0\Wisland.exe
 - `index_translate.base_url` / `model`: 默认 `https://index-translate.bilibili.com/v1` 和 `Index-Translate-35B-A3B`。
 - `index_translate.target_language`: 普通翻译的目标语言，默认 `zh`；支持 `zh` / `en` / `ja` / `ko` / `fr` / `de` / `es` / `ru`。翻译页下拉框和设置页共用这一项。
 - `translate.api_key`: 备用 DeepSeek API Key；只有 Index-Translate 请求失败且这里填写了 Key 时才会使用。
-- `translate.fallback_to_mimo`: Index-Translate 失败后，是否允许用 `mimo.chat_model` 做备用翻译。
-- `mimo.api_key`: 小米 MiMo API Key，ASR、TTS 和 MiMo 文本翻译共用。
-- `mimo.asr_language`: `auto` / `zh` / `en`；`auto` 适合中英混合内容，不保证日语识别。
-- `mimo.voice`: TTS 音色，默认“冰糖”。
+- `translate.provider`: 备用翻译服务的显示名称，可填写任意名称；用于界面和错误提示。
+- `translate.fallback_to_ai`: Index-Translate 或备用翻译失败后，是否允许用 `ai.chat_model` 做文本回退。
+- `ai.provider`: 通用 AI 服务显示名称，可填写任意名称；不再限定为 MiMo。
+- `ai.api_key`: STT、TTS 与 AI 文本回退共用的 API Key。
+- `ai.base_url`: 兼容服务的 Base URL，按服务商文档填写。
+- `ai.asr_protocol`: STT 协议，`chat_audio` 使用 Chat Completions 的 `input_audio`；`transcriptions` 使用 `/audio/transcriptions`。
+- `ai.tts_protocol`: TTS 协议，`chat_audio` 从 Chat Completions 返回音频；`speech` 使用 `/audio/speech`。
+- `ai.asr_language`: 识别语言代码，例如 `auto` / `zh` / `en` / `ja` / `ko`；具体支持范围取决于模型。
+- `ai.voice`: TTS 音色名称，取决于服务商与模型。
 - `live.source`: `loopback` 采集系统声音，`mic` 采集麦克风。
 - `live.translate`: 识别后是否自动翻译成简体中文。
 - `live.show_in_compact`: 是否在收起态显示两行字幕。
@@ -216,7 +226,7 @@ WislandSharp/
 │  ├─ StockService.cs            腾讯财经
 │  ├─ SystemService.cs           音量/静音/峰值/亮度
 │  ├─ ClipboardService.cs        最近文本
-│  ├─ MimoApiClient.cs           MiMo ASR / TTS / Chat
+│  ├─ AiApiClient.cs             通用 AI STT / TTS / Chat
 │  ├─ TranslationService.cs      文本翻译与 TTS
 │  └─ LiveSubtitleService.cs     回环采集 / VAD / 实时字幕
 └─ UI/
