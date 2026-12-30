@@ -59,7 +59,7 @@
   },
   "translate": {
     "enabled": true,
-    "provider": "DeepSeek",
+    "provider": "",
     "api_key": "",
     "base_url": "https://api.deepseek.com",
     "model": "deepseek-chat",
@@ -73,7 +73,7 @@
     "max_tokens": 1024
   },
   "ai": {
-    "provider": "MiMo",
+    "provider": "",
     "api_key": "",
     "base_url": "https://api.xiaomimimo.com/v1",
     "asr_model": "mimo-v2.5-asr",

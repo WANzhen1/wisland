@@ -8,8 +8,16 @@ namespace WislandSharp.Services;
 public sealed class WeatherService : IDisposable
 {
     private readonly WislandConfig _config;
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly HttpClient _http = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        ConnectTimeout = TimeSpan.FromSeconds(8)
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(15)
+    };
     private readonly CancellationTokenSource _cts = new();
+    private readonly AutoResetEvent _wake = new(false);
     private readonly Thread _thread;
     private bool _coordsResolved;
     private double _lat;
@@ -33,8 +41,8 @@ public sealed class WeatherService : IDisposable
     {
         _config = config;
         _city = string.IsNullOrWhiteSpace(config.Weather.City) ? "上海" : config.Weather.City;
-        _lat = config.Weather.Latitude ?? 31.2304;
-        _lon = config.Weather.Longitude ?? 121.4737;
+        _lat = config.Weather.Latitude ?? double.NaN;
+        _lon = config.Weather.Longitude ?? double.NaN;
         _coordsResolved = config.Weather.Latitude.HasValue && config.Weather.Longitude.HasValue;
         _thread = new Thread(Run) { IsBackground = true, Name = "Wisland weather" };
     }
@@ -44,16 +52,19 @@ public sealed class WeatherService : IDisposable
     public void ReloadConfig()
     {
         _city = string.IsNullOrWhiteSpace(_config.Weather.City) ? "上海" : _config.Weather.City;
-        _lat = _config.Weather.Latitude ?? 31.2304;
-        _lon = _config.Weather.Longitude ?? 121.4737;
+        _lat = _config.Weather.Latitude ?? double.NaN;
+        _lon = _config.Weather.Longitude ?? double.NaN;
         _coordsResolved = _config.Weather.Latitude.HasValue && _config.Weather.Longitude.HasValue;
+        _wake.Set();
     }
 
     public void Dispose()
     {
         _cts.Cancel();
+        _wake.Set();
         _http.Dispose();
         try { _thread.Join(800); } catch { }
+        _wake.Dispose();
         _cts.Dispose();
     }
 
@@ -61,32 +72,31 @@ public sealed class WeatherService : IDisposable
     {
         while (!_cts.IsCancellationRequested)
         {
+            bool failed = false;
             try
             {
                 var next = FetchAsync().GetAwaiter().GetResult();
                 Snapshot = next;
                 Changed?.Invoke(next);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!_cts.IsCancellationRequested)
             {
-                if (!Snapshot.Ok)
+                failed = true;
+                var failedSnapshot = new WeatherSnapshot
                 {
-                    var failed = new WeatherSnapshot
-                    {
-                        Ok = false,
-                        Error = ex.Message,
-                        City = _city,
-                        Temperature = double.NaN,
-                        Description = "天气获取失败"
-                    };
-                    Snapshot = failed;
-                    Changed?.Invoke(failed);
-                }
+                    Ok = false,
+                    Error = FriendlyWeatherError(ex),
+                    City = _city,
+                    Temperature = double.NaN,
+                    Description = "天气获取失败"
+                };
+                Snapshot = failedSnapshot;
+                Changed?.Invoke(failedSnapshot);
             }
 
             int minutes = Math.Clamp(_config.Weather.IntervalMinutes, 1, 180);
-            for (int i = 0; i < minutes * 60 && !_cts.IsCancellationRequested; i++)
-                Thread.Sleep(1000);
+            int delayMs = failed ? 15_000 : minutes * 60_000;
+            _wake.WaitOne(delayMs);
         }
     }
 
@@ -104,7 +114,7 @@ public sealed class WeatherService : IDisposable
                      "&daily=weather_code,temperature_2m_max,temperature_2m_min" +
                      "&timezone=auto&forecast_days=5";
 
-        using JsonDocument doc = JsonDocument.Parse(await _http.GetStringAsync(url, _cts.Token));
+        using JsonDocument doc = JsonDocument.Parse(await GetStringAsync(url));
         JsonElement root = doc.RootElement;
         JsonElement cur = root.GetProperty("current");
         JsonElement daily = root.GetProperty("daily");
@@ -188,25 +198,107 @@ public sealed class WeatherService : IDisposable
 
     private async Task GeocodeAsync()
     {
-        try
+        string original = _city;
+        Exception? lastError = null;
+        foreach (string city in CityQueries(original))
         {
-            string url = "https://geocoding-api.open-meteo.com/v1/search?count=1&language=zh&format=json&name=" +
-                         Uri.EscapeDataString(_city);
-            using JsonDocument doc = JsonDocument.Parse(await _http.GetStringAsync(url, _cts.Token));
-            if (doc.RootElement.TryGetProperty("results", out JsonElement results) &&
-                results.ValueKind == JsonValueKind.Array && results.GetArrayLength() > 0)
+            try
             {
+                string url = "https://geocoding-api.open-meteo.com/v1/search?count=1&language=zh&format=json&name=" +
+                             Uri.EscapeDataString(city);
+                using JsonDocument doc = JsonDocument.Parse(await GetStringAsync(url));
+                if (!doc.RootElement.TryGetProperty("results", out JsonElement results) ||
+                    results.ValueKind != JsonValueKind.Array || results.GetArrayLength() == 0)
+                    continue;
+
                 JsonElement first = results[0];
                 _lat = first.GetProperty("latitude").GetDouble();
                 _lon = first.GetProperty("longitude").GetDouble();
                 if (first.TryGetProperty("name", out JsonElement name))
                     _city = name.GetString() ?? _city;
+                _coordsResolved = true;
+                return;
+            }
+            catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                lastError = ex;
             }
         }
-        catch
+
+        if (lastError != null)
+            throw new InvalidOperationException("天气服务连接失败，请检查网络或系统代理", lastError);
+        throw new InvalidOperationException(
+            $"未找到城市「{original}」，请尝试填写更简短的城市名");
+    }
+
+    private async Task<string> GetStringAsync(string url)
+    {
+        Exception? lastError = null;
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            // 使用默认坐标继续。
+            try
+            {
+                return await _http.GetStringAsync(url, _cts.Token);
+            }
+            catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (HttpRequestException ex)
+            {
+                lastError = ex;
+                if (attempt == 0)
+                    await Task.Delay(350, _cts.Token);
+            }
         }
-        _coordsResolved = true;
+        throw lastError ?? new HttpRequestException("天气服务连接失败");
+    }
+
+    private static IReadOnlyList<string> CityQueries(string raw)
+    {
+        string city = (raw ?? "").Trim();
+        var output = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string value)
+        {
+            value = value.Trim();
+            if (value.Length > 0 && seen.Add(value)) output.Add(value);
+        }
+
+        Add(city);
+        string compact = city.Replace(" ", "", StringComparison.Ordinal);
+        Add(compact);
+        string[] suffixes =
+        {
+            "特别行政区", "维吾尔自治区", "回族自治区", "壮族自治区",
+            "自治区", "省", "市"
+        };
+        foreach (string suffix in suffixes)
+        {
+            if (compact.EndsWith(suffix, StringComparison.Ordinal) &&
+                compact.Length > suffix.Length)
+            {
+                Add(compact[..^suffix.Length]);
+                break;
+            }
+        }
+        if (compact is "香港特别行政区" or "香港") Add("Hong Kong");
+        if (compact is "澳门特别行政区" or "澳门") Add("Macau");
+        return output;
+    }
+
+    private static string FriendlyWeatherError(Exception ex)
+    {
+        if (ex is InvalidOperationException) return ex.Message;
+        if (ex is HttpRequestException)
+            return "天气服务连接失败，请检查网络、系统代理或稍后重试";
+        if (ex is OperationCanceledException or TaskCanceledException)
+            return "天气请求超时";
+        string message = string.IsNullOrWhiteSpace(ex.Message) ? "天气获取失败" : ex.Message.Trim();
+        return "天气获取失败：" + message[..Math.Min(60, message.Length)];
     }
 }

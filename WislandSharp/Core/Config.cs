@@ -95,7 +95,7 @@ public sealed class LauncherItem
 public sealed class TranslateOptions
 {
     [JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
-    [JsonPropertyName("provider")] public string Provider { get; set; } = "DeepSeek";
+    [JsonPropertyName("provider")] public string Provider { get; set; } = "";
     [JsonPropertyName("api_key")] public string ApiKey { get; set; } = "";
     [JsonPropertyName("base_url")] public string BaseUrl { get; set; } = "https://api.deepseek.com";
     [JsonPropertyName("model")] public string Model { get; set; } = "deepseek-chat";
@@ -121,7 +121,7 @@ public sealed class IndexTranslateOptions
 
 public sealed class AiOptions
 {
-    [JsonPropertyName("provider")] public string Provider { get; set; } = "MiMo";
+    [JsonPropertyName("provider")] public string Provider { get; set; } = "";
     [JsonPropertyName("api_key")] public string ApiKey { get; set; } = "";
     [JsonPropertyName("base_url")] public string BaseUrl { get; set; } = "https://api.xiaomimimo.com/v1";
     [JsonPropertyName("asr_model")] public string AsrModel { get; set; } = "mimo-v2.5-asr";

@@ -47,7 +47,7 @@ Win32 透明分层窗口 + Skia 逐帧绘制。
 - 消息：只读 Windows 通知数据库，按 QQ / 微信 / 邮件分组；数据库不可用时监听任务栏窗口闪烁兜底。收起态未读小圆点、消息页计数与最近消息列表，点击唤起对应应用。
 
 通知数据库路径是 `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`。如果它不存在，先确认 Windows 通知已开启并实际收到过通知；任务栏闪烁兜底只要求在对应应用窗口闪动时保持程序运行。
-- 天气：Open-Meteo（免 Key），当前天气、未来 24 小时、5 天预报。
+- 天气：Open-Meteo（免 Key），当前天气、未来 24 小时、5 天预报；支持“香港特别行政区”等行政区名称自动简化匹配，配置修改后立即刷新，失败后 15 秒重试。
 - 股票：腾讯财经公开行情，自选列表来自配置。
 - 控制：系统音量、静音、音频峰值律动、亮度（支持的显示器）、WLAN/蓝牙设置入口；音量与亮度滑条支持按住拖动。
 - 剪贴板：最近 10 条文本，点击回填到剪贴板。
@@ -123,7 +123,7 @@ bin\Release\net10.0-windows10.0.19041.0\Wisland.exe
   },
   "translate": {
     "enabled": true,
-    "provider": "DeepSeek",
+    "provider": "",
     "api_key": "",
     "base_url": "https://api.deepseek.com",
     "model": "deepseek-chat",
@@ -137,7 +137,7 @@ bin\Release\net10.0-windows10.0.19041.0\Wisland.exe
     "max_tokens": 1024
   },
   "ai": {
-    "provider": "MiMo",
+    "provider": "",
     "api_key": "",
     "base_url": "https://api.xiaomimimo.com/v1",
     "asr_model": "mimo-v2.5-asr",
@@ -179,9 +179,9 @@ bin\Release\net10.0-windows10.0.19041.0\Wisland.exe
 - `index_translate.base_url` / `model`: 默认 `https://index-translate.bilibili.com/v1` 和 `Index-Translate-35B-A3B`。
 - `index_translate.target_language`: 普通翻译的目标语言，默认 `zh`；支持 `zh` / `en` / `ja` / `ko` / `fr` / `de` / `es` / `ru`。翻译页下拉框和设置页共用这一项。
 - `translate.api_key`: 备用 DeepSeek API Key；只有 Index-Translate 请求失败且这里填写了 Key 时才会使用。
-- `translate.provider`: 备用翻译服务的显示名称，可填写任意名称；用于界面和错误提示。
+- `translate.provider`: 备用翻译服务的显示名称，可填写任意名称；留空显示“备用翻译”，用于界面和错误提示。
 - `translate.fallback_to_ai`: Index-Translate 或备用翻译失败后，是否允许用 `ai.chat_model` 做文本回退。
-- `ai.provider`: 通用 AI 服务显示名称，可填写任意名称；不再限定为 MiMo。
+- `ai.provider`: 通用 AI 服务显示名称，可填写任意名称；留空显示“AI 服务”，不再限定为 MiMo。
 - `ai.api_key`: STT、TTS 与 AI 文本回退共用的 API Key。
 - `ai.base_url`: 兼容服务的 Base URL，按服务商文档填写。
 - `ai.asr_protocol`: STT 协议，`chat_audio` 使用 Chat Completions 的 `input_audio`；`transcriptions` 使用 `/audio/transcriptions`。
