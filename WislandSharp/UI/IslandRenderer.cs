@@ -493,13 +493,14 @@ public sealed partial class IslandRenderer
 
     public void SetPassthrough(bool on)
     {
-        lock (_lock)
-        {
-            _passthrough = on;
-            _config.Island.Passthrough = on;
-            try { _config.Save(); } catch { }
-            _actions.SetPassthrough?.Invoke(on);
-        }
+        lock (_lock) SetPassthroughLocked(on);
+        _actions.RequestRender?.Invoke();
+    }
+
+    public void TogglePassthrough()
+    {
+        lock (_lock) SetPassthroughLocked(!_passthrough);
+        _actions.RequestRender?.Invoke();
     }
 
     public void ToggleExpanded()

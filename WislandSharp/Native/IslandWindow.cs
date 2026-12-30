@@ -142,6 +142,7 @@ public sealed class IslandWindow : NativeWindow, IDisposable
         Win32.RegisterHotKey(Handle, 4, Win32.MOD_CONTROL | Win32.MOD_ALT | Win32.MOD_NOREPEAT, (uint)'M');
         Win32.RegisterHotKey(Handle, 5, Win32.MOD_CONTROL | Win32.MOD_ALT | Win32.MOD_NOREPEAT, (uint)'O');
         Win32.RegisterHotKey(Handle, 6, Win32.MOD_CONTROL | Win32.MOD_ALT | Win32.MOD_NOREPEAT, (uint)'J');
+        Win32.RegisterHotKey(Handle, 7, Win32.MOD_CONTROL | Win32.MOD_ALT | Win32.MOD_NOREPEAT, (uint)'P');
         _shellHookMessage = Win32.RegisterWindowMessage("SHELLHOOK");
         if (_shellHookMessage != 0) Win32.RegisterShellHookWindow(Handle);
     }
@@ -485,6 +486,7 @@ public sealed class IslandWindow : NativeWindow, IDisposable
                     else if (id == 4) _renderer.ShowPage(1);
                     else if (id == 5) _renderer.OpenConfig();
                     else if (id == 6) _renderer.TranslateClipboard();
+                    else if (id == 7) _renderer.TogglePassthrough();
                     _wake.Set();
                     return;
                 }
@@ -537,6 +539,7 @@ public sealed class IslandWindow : NativeWindow, IDisposable
         try { Win32.UnregisterHotKey(Handle, 4); } catch { }
         try { Win32.UnregisterHotKey(Handle, 5); } catch { }
         try { Win32.UnregisterHotKey(Handle, 6); } catch { }
+        try { Win32.UnregisterHotKey(Handle, 7); } catch { }
         try { if (_shellHookMessage != 0) Win32.DeregisterShellHookWindow(Handle); } catch { }
         try { _renderThread.Join(700); } catch { }
         try { if (_frameTimer != IntPtr.Zero) Win32.CloseHandle(_frameTimer); } catch { }

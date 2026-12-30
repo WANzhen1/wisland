@@ -50,6 +50,11 @@ internal sealed class WislandContext : ApplicationContext
     public WislandContext()
     {
         _config = WislandConfig.Load();
+        if (_config.Island.Passthrough)
+        {
+            _config.Island.Passthrough = false;
+            try { _config.Save(); } catch { }
+        }
         _media = new MediaService(_config);
         _weather = new WeatherService(_config);
         _stocks = new StockService(_config);
@@ -107,6 +112,11 @@ internal sealed class WislandContext : ApplicationContext
         var toggle = new ToolStripMenuItem("显示 / 隐藏灵动岛");
         toggle.Click += (_, _) => _window.ToggleVisible();
         menu.Items.Add(toggle);
+
+        var passthrough = new ToolStripMenuItem("鼠标可穿透（Ctrl+Alt+P 切换）");
+        passthrough.Click += (_, _) => _renderer.TogglePassthrough();
+        menu.Opening += (_, _) => passthrough.Checked = _renderer.Passthrough;
+        menu.Items.Add(passthrough);
 
         var theme = new ToolStripMenuItem("主题");
         (string Key, string Label)[] themes =
