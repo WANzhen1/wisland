@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using WislandSharp.Core;
@@ -34,21 +35,29 @@ public sealed class SongLyrics
 }
 
 /// <summary>
-/// 网易云公开歌词接口：先按「歌名 + 歌手」搜索，再用时长做二次校验，
-/// 取 LRC 与翻译。全部在后台线程完成，界面只读缓存。
+/// 歌词服务：优先网易云公开接口（按歌名、歌手、时长精确匹配，取 LRC 与翻译），
+/// 未收录时回退 LRCLIB；网络失败按冷却时间重试，避免把临时断网当成无歌词。
+/// 全部在后台线程完成，界面只读缓存。
 /// </summary>
 public sealed class LyricsService : IDisposable
 {
     private const string Api = "https://music.163.com/api";
+    private const string LrclibApi = "https://lrclib.net/api";
+    private const double RetryDelaySeconds = 15.0;
+    private const int MaxTries = 3;
     private static readonly Regex Stamp = new(@"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]", RegexOptions.Compiled);
     private static readonly Regex Credit = new(@"^\s*[^\s:：]{1,12}\s*[:：]", RegexOptions.Compiled);
     private static readonly Regex Bracket = new(@"\s*[\(（\[【].*?[\)）\]】]\s*", RegexOptions.Compiled);
+    private static readonly Regex Whitespace = new(@"\s+", RegexOptions.Compiled);
 
     private readonly WislandConfig _config;
     private readonly HttpClient _http;
+    private readonly HttpClient _lrclib;
     private readonly MediaService _media;
     private readonly Dictionary<string, SongLyrics?> _cache = new();
     private readonly HashSet<string> _pending = new();
+    private readonly Dictionary<string, int> _tries = new();
+    private readonly Dictionary<string, long> _retryAt = new();
     private readonly object _lock = new();
     private string _lastKey = "";
     private bool _disposed;
@@ -62,6 +71,9 @@ public sealed class LyricsService : IDisposable
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
         _http.DefaultRequestHeaders.Referrer = new Uri("https://music.163.com/");
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+        _lrclib = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        _lrclib.DefaultRequestHeaders.Referrer = new Uri("https://lrclib.net/");
+        _lrclib.DefaultRequestHeaders.UserAgent.ParseAdd("WislandSharp (https://github.com/WANzhen1/wisland)");
         _media.Changed += OnMediaChanged;
     }
 
@@ -71,6 +83,7 @@ public sealed class LyricsService : IDisposable
         _disposed = true;
         _media.Changed -= OnMediaChanged;
         _http.Dispose();
+        _lrclib.Dispose();
     }
 
     private void OnMediaChanged(MediaSnapshot state)
@@ -87,41 +100,146 @@ public sealed class LyricsService : IDisposable
             return;
         }
 
-        string key = $"{state.Title}|{state.Artist}|{Math.Round(state.DurationSeconds)}";
-        if (key == _lastKey) return;
+        string key = BuildKey(state);
+        if (key == _lastKey)
+        {
+            lock (_lock) TryStartFetchLocked(key, state);
+            return;
+        }
         _lastKey = key;
 
+        bool cacheHit = false;
+        SongLyrics? cached = null;
         lock (_lock)
         {
-            if (_cache.TryGetValue(key, out var cached))
-            {
-                Changed?.Invoke(key, cached);
-                return;
-            }
-            if (!_pending.Add(key)) return;
+            if (_cache.TryGetValue(key, out cached)) cacheHit = true;
+            else TryStartFetchLocked(key, state);
+        }
+        if (cacheHit) Notify(key, cached);
+    }
+
+    private void TryStartFetchLocked(string key, MediaSnapshot state)
+    {
+        if (_disposed || _pending.Contains(key) || _cache.ContainsKey(key)) return;
+        if (_tries.GetValueOrDefault(key) >= MaxTries) return;
+        if (Environment.TickCount64 < _retryAt.GetValueOrDefault(key)) return;
+        _pending.Add(key);
+        _ = Task.Run(() => FetchAndStoreAsync(key, state));
+    }
+
+    private async Task FetchAndStoreAsync(string key, MediaSnapshot state)
+    {
+        SongLyrics? result = null;
+        bool failed = false;
+        try
+        {
+            result = await FetchAsync(state).ConfigureAwait(false);
+        }
+        catch
+        {
+            failed = true;
         }
 
-        _ = Task.Run(async () =>
+        bool notify = false;
+        bool retry = false;
+        int delayMs = 0;
+        lock (_lock)
         {
-            SongLyrics? result = null;
-            try { result = await FetchAsync(state); } catch { }
-            lock (_lock)
+            if (_disposed)
             {
                 _pending.Remove(key);
-                _cache[key] = result;
-                if (_cache.Count > 80)
-                    _cache.Remove(_cache.Keys.First());
+                return;
             }
-            try { Changed?.Invoke(key, result); } catch { }
-        });
+            _pending.Remove(key);
+            if (failed)
+            {
+                int tries = _tries.GetValueOrDefault(key) + 1;
+                if (tries >= MaxTries)
+                {
+                    _tries.Remove(key);
+                    _retryAt.Remove(key);
+                    _cache[key] = null;
+                    TrimCacheLocked();
+                    notify = true;
+                }
+                else
+                {
+                    _tries[key] = tries;
+                    delayMs = (int)(RetryDelaySeconds * tries * 1000);
+                    _retryAt[key] = Environment.TickCount64 + delayMs;
+                    retry = true;
+                }
+            }
+            else
+            {
+                _tries.Remove(key);
+                _retryAt.Remove(key);
+                _cache[key] = result;
+                TrimCacheLocked();
+                notify = true;
+            }
+        }
+
+        if (notify) Notify(key, result);
+        if (retry && _lastKey == key)
+            _ = Task.Run(() => RetryAfterAsync(key, state, delayMs));
+    }
+
+    private async Task RetryAfterAsync(string key, MediaSnapshot state, int delayMs)
+    {
+        await Task.Delay(delayMs).ConfigureAwait(false);
+        bool start = false;
+        while (!_disposed && !start)
+        {
+            long remaining;
+            lock (_lock)
+            {
+                if (_disposed || key != _lastKey || _pending.Contains(key) ||
+                    _cache.ContainsKey(key) || _tries.GetValueOrDefault(key) >= MaxTries)
+                    return;
+                remaining = _retryAt.GetValueOrDefault(key) - Environment.TickCount64;
+                if (remaining <= 0)
+                {
+                    _pending.Add(key);
+                    start = true;
+                    break;
+                }
+            }
+            await Task.Delay((int)Math.Clamp(remaining, 20, 1000)).ConfigureAwait(false);
+        }
+        if (start) await FetchAndStoreAsync(key, state).ConfigureAwait(false);
+    }
+
+    private void TrimCacheLocked()
+    {
+        if (_cache.Count > 80)
+            _cache.Remove(_cache.Keys.First());
+    }
+
+    private void Notify(string key, SongLyrics? lyrics)
+    {
+        try { Changed?.Invoke(key, lyrics); } catch { }
     }
 
     private async Task<SongLyrics?> FetchAsync(MediaSnapshot media)
     {
+        SongLyrics? lyrics = null;
+        try
+        {
+            lyrics = await FetchNeteaseAsync(media).ConfigureAwait(false);
+        }
+        catch
+        {
+        }
+        return lyrics ?? await FetchLrclibAsync(media).ConfigureAwait(false);
+    }
+
+    private async Task<SongLyrics?> FetchNeteaseAsync(MediaSnapshot media)
+    {
         string id = await SearchAsync(media);
         if (string.IsNullOrWhiteSpace(id)) return null;
         string url = $"{Api}/song/lyric?id={id}&lv=1&tv=-1";
-        using JsonDocument doc = JsonDocument.Parse(await _http.GetStringAsync(url));
+        using JsonDocument doc = JsonDocument.Parse(await _http.GetStringAsync(url).ConfigureAwait(false));
         if (doc.RootElement.TryGetProperty("nolyric", out var nolyric) && nolyric.ValueKind == JsonValueKind.True)
             return null;
         if (doc.RootElement.TryGetProperty("uncollected", out var uncollected) && uncollected.ValueKind == JsonValueKind.True)
@@ -134,11 +252,66 @@ public sealed class LyricsService : IDisposable
         var lines = ParseLrc(lrc);
         if (lines.Count == 0) return null;
         var transMap = ParseLrc(trans).GroupBy(x => Math.Round(x.Time, 1)).ToDictionary(g => g.Key, g => g.First().Text);
+        return BuildLyrics(lines, transMap);
+    }
+
+    private async Task<SongLyrics?> FetchLrclibAsync(MediaSnapshot media)
+    {
+        string artist = media.Artist ?? "";
+        if (string.IsNullOrWhiteSpace(artist) ||
+            media.DurationSeconds < 30 || media.DurationSeconds > 15 * 60)
+            return null;
+
+        string url = $"{LrclibApi}/search?track_name={Uri.EscapeDataString(media.Title ?? "")}" +
+                     $"&artist_name={Uri.EscapeDataString(artist)}";
+        using JsonDocument doc = JsonDocument.Parse(
+            await _lrclib.GetStringAsync(url).ConfigureAwait(false));
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return null;
+
+        string title = NormalizeName(media.Title);
+        string normalizedArtist = NormalizeName(artist);
+        string album = NormalizeName(media.Album);
+        var matches = new List<(int AlbumRank, double Delta, string Synced)>();
+        foreach (JsonElement record in doc.RootElement.EnumerateArray())
+        {
+            string trackName = record.TryGetProperty("trackName", out var tn) && tn.ValueKind == JsonValueKind.String
+                ? tn.GetString() ?? "" : "";
+            string artistName = record.TryGetProperty("artistName", out var an) && an.ValueKind == JsonValueKind.String
+                ? an.GetString() ?? "" : "";
+            if (NormalizeName(trackName) != title || NormalizeName(artistName) != normalizedArtist)
+                continue;
+
+            double duration = record.TryGetProperty("duration", out var de) &&
+                              de.ValueKind == JsonValueKind.Number ? de.GetDouble() : 0;
+            double delta = Math.Abs(duration - media.DurationSeconds);
+            if (delta > 8) continue;
+
+            string synced = record.TryGetProperty("syncedLyrics", out var sl) &&
+                            sl.ValueKind == JsonValueKind.String ? sl.GetString() ?? "" : "";
+            if (string.IsNullOrWhiteSpace(synced)) continue;
+            string albumName = record.TryGetProperty("albumName", out var al) &&
+                               al.ValueKind == JsonValueKind.String ? al.GetString() ?? "" : "";
+            matches.Add((NormalizeName(albumName) == album ? 0 : 1, delta, synced));
+        }
+
+        foreach (var match in matches.OrderBy(x => x.AlbumRank).ThenBy(x => x.Delta))
+        {
+            var lines = ParseLrc(match.Synced);
+            if (lines.Count > 0) return BuildLyrics(lines, null);
+        }
+        return null;
+    }
+
+    private static SongLyrics? BuildLyrics(List<(double Time, string Text)> lines,
+        IReadOnlyDictionary<double, string>? transMap)
+    {
+        if (lines.Count == 0) return null;
         var output = lines.Select(x => new LyricLine
         {
             Time = x.Time,
             Text = x.Text,
-            Translation = transMap.TryGetValue(Math.Round(x.Time, 1), out string? tr) ? tr : ""
+            Translation = transMap != null &&
+                          transMap.TryGetValue(Math.Round(x.Time, 1), out string? tr) ? tr : ""
         }).ToList();
         float maxW = output.Count == 0 ? 0 : output.Max(x => TextUtilMeasure(x.Text));
         return new SongLyrics
@@ -163,33 +336,44 @@ public sealed class LyricsService : IDisposable
 
     private async Task<string> SearchAsync(MediaSnapshot media)
     {
+        if (media.DurationSeconds < 30 || media.DurationSeconds > 15 * 60) return "";
         string title = Bracket.Replace(media.Title, " ").Trim();
         if (string.IsNullOrWhiteSpace(title)) title = media.Title;
         string query = $"{title} {media.Artist}".Trim();
         string url = $"{Api}/search/get/web?s={Uri.EscapeDataString(query)}&type=1&limit=8";
-        using JsonDocument doc = JsonDocument.Parse(await _http.GetStringAsync(url));
+        using JsonDocument doc = JsonDocument.Parse(await _http.GetStringAsync(url).ConfigureAwait(false));
         if (!doc.RootElement.TryGetProperty("result", out var result) ||
             !result.TryGetProperty("songs", out var songs) ||
             songs.ValueKind != JsonValueKind.Array)
             return "";
 
-        string lower = title.ToLowerInvariant();
+        string normalizedTitle = NormalizeName(title);
+        string normalizedOriginal = NormalizeName(media.Title);
         string bestId = "";
-        double bestScore = double.MaxValue;
         double bestDiff = double.MaxValue;
         foreach (JsonElement song in songs.EnumerateArray())
         {
             string name = song.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+            string normalizedName = NormalizeName(name);
+            if (normalizedName != normalizedOriginal && normalizedName != normalizedTitle)
+                continue;
             double duration = song.TryGetProperty("duration", out var d) ? d.GetDouble() / 1000.0 : 0;
             double diff = Math.Abs(duration - media.DurationSeconds);
-            bool same = name.ToLowerInvariant().Trim() == lower;
-            double score = (same ? 0 : 1000) + diff;
-            if (score >= bestScore) continue;
-            bestScore = score;
+            if (diff > 8 || diff >= bestDiff) continue;
             bestDiff = diff;
             bestId = song.TryGetProperty("id", out var id) ? id.ToString() : "";
         }
-        return bestDiff > 8 ? "" : bestId;
+        return bestId;
+    }
+
+    private static string BuildKey(MediaSnapshot media)
+        => $"q:{NormalizeName(media.Title)}|{NormalizeName(media.Artist)}|" +
+           $"{NormalizeName(media.Album)}|{Math.Round(media.DurationSeconds):0}";
+
+    private static string NormalizeName(string? value)
+    {
+        string text = (value ?? "").Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+        return Whitespace.Replace(text, " ").Trim();
     }
 
     private static List<(double Time, string Text)> ParseLrc(string lrc)
