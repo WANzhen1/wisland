@@ -56,6 +56,7 @@ public sealed partial class IslandRenderer
     private readonly Spring _pageHeight = new(252);
     private readonly Spring _compactW = new(214);
     private readonly Spring _compactH = new(34);
+    private readonly Spring _navSlide = new(1);
     private Spring _volumeGlow = new(0);
 
     private bool _expanded;
@@ -78,6 +79,7 @@ public sealed partial class IslandRenderer
     private long _mediaStoppedAt;
 
     private int _navIndex;
+    private int _navFromIndex;
     private int _hoverNav = -1;
     private int _hoverClipboardRow = -1;
     private bool _draggingVolume;
@@ -105,6 +107,13 @@ public sealed partial class IslandRenderer
     {
         new(), new(), new(), new(), new(), new(), new(), new()
     };
+    private readonly SKRect[] _navFromRects = new SKRect[8];
+    private readonly SKRect[] _navTargetRects = new SKRect[8];
+    private readonly float[] _navFromLabelAlphas = new float[8];
+    private readonly float[] _navLabelAlphas = new float[8];
+    private SKRect _navPillRect;
+    private bool _navTransitionPending;
+    private bool _navAnimating;
     private readonly List<(IslandHit Hit, SKRect Rect, int Index)> _pageHits = new();
     private SKRect _compactPlayRect;
     private SKRect _mediaProgressRect;
@@ -211,6 +220,7 @@ public sealed partial class IslandRenderer
             lock (_lock)
             {
                 return !_expand.Rest || !_compactW.Rest || !_compactH.Rest || !_pageHeight.Rest ||
+                       !_navSlide.Rest || _navTransitionPending || _navAnimating ||
                        _activityUntil > Environment.TickCount64 ||
                        _translatePulseUntil > Environment.TickCount64 ||
                        _draggingVolume || _draggingBrightness;
@@ -505,11 +515,52 @@ public sealed partial class IslandRenderer
     {
         lock (_lock)
         {
-            _navIndex = Math.Clamp(index, 0, _navIcons.Length - 1);
             _expanded = true;
             _leaveSince = 0;
-            _translateTargetMenuOpen = false;
+            SetNavIndexLocked(index);
         }
+    }
+
+    private void SetNavIndexLocked(int index, bool animate = true)
+    {
+        index = Math.Clamp(index, 0, _navIcons.Length - 1);
+        if (index == _navIndex)
+        {
+            _translateTargetMenuOpen = false;
+            return;
+        }
+
+        bool hasRects = true;
+        for (int i = 0; i < _navHits.Length; i++)
+        {
+            if (_navHits[i].Rect.Width > 1f && _navHits[i].Rect.Height > 1f) continue;
+            hasRects = false;
+            break;
+        }
+        bool canAnimate = animate && _expanded && _expand.Value > 0.92f && hasRects;
+        if (canAnimate)
+        {
+            for (int i = 0; i < _navHits.Length; i++)
+            {
+                _navFromRects[i] = _navHits[i].Rect;
+                _navFromLabelAlphas[i] = _navLabelAlphas[i];
+            }
+            _navFromIndex = _navIndex;
+            _navIndex = index;
+            BuildNavTargetsLocked(_navTargetRects);
+            _navTransitionPending = true;
+            _navAnimating = false;
+            _navSlide.Snap(0f);
+            _navSlide.To(1f);
+        }
+        else
+        {
+            _navIndex = index;
+            _navTransitionPending = false;
+            _navAnimating = false;
+            _navSlide.Snap(1f);
+        }
+        _translateTargetMenuOpen = false;
     }
 
     public void ReloadConfig(WislandConfig config)
@@ -682,9 +733,9 @@ public sealed partial class IslandRenderer
 
         lock (_lock)
         {
-            _navIndex = 6;
             _expanded = true;
             _leaveSince = 0;
+            SetNavIndexLocked(6);
         }
         _actions.FillTranslationInput?.Invoke(text);
         SubmitTranslation(text);
@@ -698,9 +749,9 @@ public sealed partial class IslandRenderer
         if (text.Length == 0) return;
         lock (_lock)
         {
-            _navIndex = 6;
             _expanded = true;
             _leaveSince = 0;
+            SetNavIndexLocked(6);
         }
         _ = _translate.TranslateTextAsync(text);
         _actions.RequestRender?.Invoke();
@@ -933,8 +984,8 @@ public sealed partial class IslandRenderer
             if (!_config.Island.WheelSwitch) return;
             if (_expanded)
             {
-                _navIndex = (_navIndex + (delta < 0 ? 1 : _navIcons.Length - 1)) % _navIcons.Length;
-                _translateTargetMenuOpen = false;
+                int next = (_navIndex + (delta < 0 ? 1 : _navIcons.Length - 1)) % _navIcons.Length;
+                SetNavIndexLocked(next);
                 return;
             }
             var views = new[] { "clock", "pet", "music" };
@@ -994,8 +1045,7 @@ public sealed partial class IslandRenderer
         {
             if (_navHits[i].Rect.Contains(x, y))
             {
-                _navIndex = i;
-                _translateTargetMenuOpen = false;
+                SetNavIndexLocked(i);
                 return;
             }
         }
@@ -1039,9 +1089,9 @@ public sealed partial class IslandRenderer
                     return;
                 case IslandHit.ActionLive:
                     _subtitles.Toggle();
-                    _navIndex = 7;
                     _expanded = true;
                     _leaveSince = 0;
+                    SetNavIndexLocked(7);
                     return;
                 case IslandHit.Launcher:
                     Launch(_config.Launcher.ElementAtOrDefault(hit.Index));
@@ -1235,6 +1285,18 @@ public sealed partial class IslandRenderer
             _pageHeight.To(pageHeight);
             _pageHeight.Step(springDt, 260f, 30f);
 
+            if (_navTransitionPending)
+            {
+                _navAnimating = true;
+                _navTransitionPending = false;
+            }
+            _navSlide.Step(springDt, 300f, 28f);
+            if (_navAnimating && _navSlide.Rest)
+            {
+                _navAnimating = false;
+                _navSlide.Snap(1f);
+            }
+
             float e = Ease.InOut(Math.Clamp(_expand.Value, 0f, 1f));
             float w = Lerp(_compactW.Value, ExpW, e);
             float h = Lerp(_compactH.Value, Pad * 2 + NavH + PageGap + _pageHeight.Value, e);
@@ -1336,6 +1398,11 @@ public sealed partial class IslandRenderer
 
         if (expand < 0.05f)
         {
+            _navTransitionPending = false;
+            _navAnimating = false;
+            _navSlide.Snap(1f);
+            _navPillRect = default;
+            Array.Clear(_navLabelAlphas);
             var crash = _body;
             _compactPlayRect = new SKRect(crash.Right - 38, crash.MidY - 14, crash.Right - 10, crash.MidY + 14);
             return;
@@ -1346,23 +1413,40 @@ public sealed partial class IslandRenderer
         float navY = _body.Top + Pad;
         float contentW = contentR - contentL;
 
-        // 主页标签对准左侧播放卡中心，最后一个标签与右侧对称，整组按比例铺开。
-        float firstCenter = contentL + 106f;
-        float lastCenter = contentR - 112f;
-        float[] widths = new float[_navIcons.Length];
-        for (int i = 0; i < widths.Length; i++)
-            widths[i] = i == _navIndex
-                ? NavSlot + NavLabelGap + TextUtil.Measure(_navLabels[i], 12.5f, Fonts.UiSemi) + NavLabelPad
-                : NavSlot;
-        float sum = widths.Sum();
-        float gap = Math.Max(10f, (lastCenter - firstCenter - sum) / (_navIcons.Length - 1));
-        float x = firstCenter - widths[0] / 2f;
-        for (int i = 0; i < widths.Length; i++)
+        BuildNavTargetsLocked(_navTargetRects);
+        if (_navTransitionPending)
         {
-            _navHits[i].Rect = new SKRect(x, navY + 2, x + widths[i], navY + NavH - 2);
-            _navHits[i].Hit = (IslandHit)((int)IslandHit.NavHome + i);
-            _navHits[i].Label = _navLabels[i];
-            x += widths[i] + gap;
+            _navAnimating = true;
+            _navTransitionPending = false;
+        }
+        if (_navAnimating)
+        {
+            float slide = _navSlide.Value;
+            float fade = Math.Clamp(slide, 0f, 1f);
+            float outgoing = 1f - SmoothStep(0f, 0.32f, fade);
+            float incoming = SmoothStep(0.78f, 1f, fade);
+            for (int i = 0; i < _navHits.Length; i++)
+            {
+                _navHits[i].Rect = LerpRect(_navFromRects[i], _navTargetRects[i], slide);
+                _navHits[i].Hit = (IslandHit)((int)IslandHit.NavHome + i);
+                _navHits[i].Label = _navLabels[i];
+                float previous = _navFromLabelAlphas[i];
+                _navLabelAlphas[i] = i == _navIndex
+                    ? Math.Max(previous * outgoing, incoming)
+                    : previous * outgoing;
+            }
+            _navPillRect = LerpRect(_navFromRects[_navFromIndex], _navTargetRects[_navIndex], slide);
+        }
+        else
+        {
+            for (int i = 0; i < _navHits.Length; i++)
+            {
+                _navHits[i].Rect = _navTargetRects[i];
+                _navHits[i].Hit = (IslandHit)((int)IslandHit.NavHome + i);
+                _navHits[i].Label = _navLabels[i];
+                _navLabelAlphas[i] = i == _navIndex ? 1f : 0f;
+            }
+            _navPillRect = _navTargetRects[_navIndex];
         }
         _pageHits.Add((IslandHit.Settings,
             new SKRect(contentR - NavSlot, navY + 2, contentR, navY + NavH - 2), 0));
@@ -1383,5 +1467,49 @@ public sealed partial class IslandRenderer
         }
     }
 
+    private void BuildNavTargetsLocked(SKRect[] target)
+    {
+        float contentL = _body.Left + Pad;
+        float contentR = _body.Right - Pad;
+        float navY = _body.Top + Pad;
+
+        // 主页标签对准左侧播放卡中心，最后一个标签与右侧对称，整组按比例铺开。
+        float firstCenter = contentL + 106f;
+        float lastCenter = contentR - 112f;
+        float[] widths = new float[_navIcons.Length];
+        for (int i = 0; i < widths.Length; i++)
+            widths[i] = i == _navIndex
+                ? NavSlot + NavLabelGap + TextUtil.Measure(_navLabels[i], 12.5f, Fonts.UiSemi) + NavLabelPad
+                : NavSlot;
+        float sum = widths.Sum();
+        float gap = Math.Max(10f, (lastCenter - firstCenter - sum) / (_navIcons.Length - 1));
+        float x = firstCenter - widths[0] / 2f;
+        for (int i = 0; i < widths.Length; i++)
+        {
+            target[i] = new SKRect(x, navY + 2, x + widths[i], navY + NavH - 2);
+            x += widths[i] + gap;
+        }
+    }
+
     private static float Lerp(float a, float b, float t) => a + (b - a) * t;
+
+    private static float SmoothStep(float edge0, float edge1, float value)
+    {
+        float t = Math.Clamp((value - edge0) / (edge1 - edge0), 0f, 1f);
+        return t * t * (3f - 2f * t);
+    }
+
+    private static SKRect LerpRect(SKRect a, SKRect b, float t)
+        => new(Lerp(a.Left, b.Left, t), Lerp(a.Top, b.Top, t),
+            Lerp(a.Right, b.Right, t), Lerp(a.Bottom, b.Bottom, t));
+
+    private static SKColor LerpColor(SKColor a, SKColor b, float t)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        return new SKColor(
+            (byte)Math.Round(a.Red + (b.Red - a.Red) * t),
+            (byte)Math.Round(a.Green + (b.Green - a.Green) * t),
+            (byte)Math.Round(a.Blue + (b.Blue - a.Blue) * t),
+            (byte)Math.Round(a.Alpha + (b.Alpha - a.Alpha) * t));
+    }
 }

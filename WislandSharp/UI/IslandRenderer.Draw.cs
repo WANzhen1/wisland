@@ -314,28 +314,45 @@ public sealed partial class IslandRenderer
 
     private void DrawNav(SKCanvas canvas, float contentL, float contentR, float navY, float alpha)
     {
+        if (_navPillRect.Width > 1f)
+        {
+            float radius = _navPillRect.Height / 2f;
+            var shadowRect = new SKRect(_navPillRect.Left, _navPillRect.Top + 2f,
+                _navPillRect.Right, _navPillRect.Bottom + 2f);
+            using var shadow = new SKPaint
+            {
+                Color = new SKColor(0, 0, 0, (byte)Math.Clamp((int)((_theme.IsDark ? 64 : 30) * alpha), 0, 255)),
+                IsAntialias = true,
+                MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 4.5f)
+            };
+            canvas.DrawRoundRect(shadowRect, radius, radius, shadow);
+
+            using var pill = new SKPaint { Color = _theme.Pill(alpha), IsAntialias = true };
+            canvas.DrawRoundRect(_navPillRect, radius, radius, pill);
+        }
+
         for (int i = 0; i < _navHits.Length; i++)
         {
             var r = _navHits[i].Rect;
             if (r.Width < 1) continue;
-            bool active = i == _navIndex;
-            if (active)
-            {
-                using var pill = new SKPaint { Color = _theme.Pill(alpha), IsAntialias = true };
-                canvas.DrawRoundRect(r, r.Height / 2, r.Height / 2, pill);
-            }
-            else if (i == _hoverNav)
+            float labelAlpha = Math.Clamp(_navLabelAlphas[i], 0f, 1f);
+            bool hovered = i == _hoverNav && labelAlpha < 0.5f && i != _navIndex;
+            if (hovered)
             {
                 using var hover = new SKPaint { Color = _theme.Hover(alpha * 0.8f), IsAntialias = true };
                 canvas.DrawCircle(r.MidX, r.MidY, NavSlot / 2f, hover);
             }
-            var color = active ? _theme.PillText(alpha) : _theme.Text(alpha * (i == _hoverNav ? 0.92f : 0.58f));
+            var idleColor = _theme.Text(alpha * (i == _hoverNav ? 0.92f : 0.58f));
+            var color = LerpColor(idleColor, _theme.PillText(alpha), labelAlpha);
             LucideIcons.DrawCentered(canvas, _navIcons[i], r.Left + NavSlot / 2f, r.MidY,
                 NavIconSize, color, 1.9f);
-            if (active)
+            if (labelAlpha > 0.01f)
             {
+                canvas.Save();
+                canvas.ClipRect(new SKRect(r.Left + NavSlot, r.Top, r.Right, r.Bottom));
                 TextUtil.Draw(canvas, _navLabels[i], r.Left + NavSlot + NavLabelGap,
-                    r.MidY + 4.4f, 12.5f, color, Fonts.UiSemi);
+                    r.MidY + 4.4f, 12.5f, _theme.PillText(alpha * labelAlpha), Fonts.UiSemi);
+                canvas.Restore();
             }
             if (i == 1 && _notificationState.TotalCount > 0)
             {
